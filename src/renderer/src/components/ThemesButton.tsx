@@ -7,6 +7,7 @@
  * for theirs. Themes come by category first (ThemePicker.tsx); the ones
  * verses and AI notes are set in are themes like any other, in theirs.
  */
+import { tr } from '@shared/i18n'
 import React from 'react'
 import { useStore } from '@/store'
 import { useMenu, type MenuItemSpec } from '@/components/ui'
@@ -25,16 +26,16 @@ export const ThemesButton: React.FC = () => {
   const { menu, openUnder } = useMenu()
 
   const list = <T extends { id: string; name: string }>(rows: T[], open: (row: T) => void): MenuItemSpec[] =>
-    rows.length ? rows.map((row) => ({ label: row.name, onSelect: () => open(row) })) : [{ label: 'None', disabled: true }]
+    rows.length ? rows.map((row) => ({ label: row.name, onSelect: () => open(row) })) : [{ label: tr('None'), disabled: true }]
 
   const items = (): MenuItemSpec[] => [
     // The themes shown in menus, by category, as the deck's Theme menu lists them.
-    { label: 'Theme', items: themeMenuItems({ themes, categories, onPick: (t) => openThemeEditor(t.id) }) },
-    { label: 'Message themes', items: list(messageThemes, (t) => openOverlayEditor('messageTheme', t.id)) },
-    { label: 'Props', items: list(props, (p) => openOverlayEditor('prop', p.id)) },
-    { label: 'Stage layouts', items: list(stageLayouts, (l) => openStageEditor(l.id)) },
+    { label: tr('Theme'), items: themeMenuItems({ themes, categories, onPick: (t) => openThemeEditor(t.id) }) },
+    { label: tr('Message themes'), items: list(messageThemes, (t) => openOverlayEditor('messageTheme', t.id)) },
+    { label: tr('Props'), items: list(props, (p) => openOverlayEditor('prop', p.id)) },
+    { label: tr('Stage layouts'), items: list(stageLayouts, (l) => openStageEditor(l.id)) },
     { sep: true },
-    { label: 'Manage themes…', onSelect: () => setSettingsPage('themes') }
+    { label: tr('Manage themes…'), onSelect: () => setSettingsPage('themes') }
   ]
 
   return (
@@ -43,7 +44,7 @@ export const ThemesButton: React.FC = () => {
         type="button"
         className="no-drag"
         data-themes-menu=""
-        title="Edit a theme"
+        title={tr('Edit a theme')}
         aria-haspopup="menu"
         onClick={(e) => openUnder(e, items())}
         style={{
@@ -61,7 +62,7 @@ export const ThemesButton: React.FC = () => {
           cursor: 'pointer'
         }}
       >
-        Themes <span aria-hidden="true">▾</span>
+        {tr('Themes')} <span aria-hidden="true">▾</span>
       </button>
       {menu}
     </>

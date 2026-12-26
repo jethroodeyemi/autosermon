@@ -11,6 +11,7 @@
  * One save at a time: each takes what is unsaved when its turn comes, so an
  * older copy never lands on a newer one.
  */
+import { tr } from '@shared/i18n'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { useToast } from '@/components/ui'
 
@@ -41,7 +42,7 @@ export interface Autosave {
   letGo: () => void
 }
 
-export const saveError = (err: unknown): string => `Could not save. ${err instanceof Error ? err.message : String(err)}`
+export const saveError = (err: unknown): string => tr('Could not save. {reason}', { reason: err instanceof Error ? err.message : String(err) })
 
 export function useAutosave(source: AutosaveSource): Autosave {
   const { push } = useToast()

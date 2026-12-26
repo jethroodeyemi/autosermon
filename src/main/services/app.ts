@@ -5,11 +5,13 @@
  * electron-updater is loaded lazily and only in packaged builds — in dev there
  * is no `app-update.yml`, so a check would only ever produce a confusing error.
  */
+import { tr } from '../../shared/i18n'
 import { app, BrowserWindow, clipboard, Notification, shell } from 'electron'
 import { execFile } from 'node:child_process'
 import { existsSync } from 'node:fs'
 import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
+import { APP_STORE } from '../app-store'
 import type { EditorDraftRecord, UpdateStatus } from '../../shared/types'
 import { writeJsonAtomic } from './formats'
 import { initCloseGuard, quitWhenAgreed, setUnsavedWork } from '../closeGuard'
@@ -74,9 +76,9 @@ const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null
 
 /** What the operator reads when the updater fails; the updater's own error goes to the log. */
-const CHECK_FAILED = 'Could not check for updates. Check the internet connection.'
-const DOWNLOAD_FAILED = 'Could not download the update. Check the internet connection.'
-const NO_UPDATE = 'No update to install. Check for updates first.'
+const checkFailed = (): string => tr('Could not check for updates. Check the internet connection.')
+const downloadFailedText = (): string => tr('Could not download the update. Check the internet connection.')
+const noUpdate = (): string => tr('No update to install. Check for updates first.')
 
 /* ---------------------------------------------------------------- updates */
 
@@ -88,7 +90,7 @@ const NO_UPDATE = 'No update to install. Check for updates first.'
  * to the update until the next check found it again.
  */
 function downloadFailed(): UpdateStatus {
-  return { state: 'error', ...release, message: DOWNLOAD_FAILED }
+  return { state: 'error', ...release, message: downloadFailedText() }
 }
 
 function setStatus(next: UpdateStatus): void {
@@ -184,7 +186,7 @@ async function loadUpdater(ctx: ServiceContext): Promise<UpdaterLike | null> {
     })
     instance.on('update-not-available', () => {
       release = {}
-      setStatus({ state: 'idle', message: 'AutoSermon is up to date.' })
+      setStatus({ state: 'idle', message: tr('AutoSermon is up to date.') })
     })
     instance.on('download-progress', (progress: unknown) => {
       setStatus({ state: 'downloading', ...release, percent: percentOf(progress) })
@@ -193,11 +195,11 @@ async function loadUpdater(ctx: ServiceContext): Promise<UpdaterLike | null> {
       release = { ...release, ...releaseOf(info) }
       if (isRecord(info) && typeof info.downloadedFile === 'string') downloadedFile = info.downloadedFile
       setStatus({ state: 'ready', ...release })
-      ctx.toast('success', `AutoSermon ${release.version ?? 'update'} is ready to install.`)
+      ctx.toast('success', release.version ? tr('AutoSermon {version} is ready to install.', { version: release.version }) : tr('AutoSermon update is ready to install.'))
     })
     instance.on('error', (err: unknown) => {
       log.error('update: updater error', err)
-      setStatus(status.state === 'downloading' ? downloadFailed() : { state: 'error', message: CHECK_FAILED })
+      setStatus(status.state === 'downloading' ? downloadFailed() : { state: 'error', message: checkFailed() })
     })
 
     updater = instance
@@ -209,25 +211,25 @@ async function loadUpdater(ctx: ServiceContext): Promise<UpdaterLike | null> {
   }
 }
 
-/** A copy from the Microsoft Store, which Windows keeps up to date; it must not replace itself. */
-const FROM_STORE = process.windowsStore === true
-const STORE_UPDATES = 'Updates are installed by the Microsoft Store.'
+/** A copy from the Microsoft Store or the App Store, which keeps it up to date; it must not replace itself. */
+const FROM_STORE = process.windowsStore === true || APP_STORE
+const storeUpdates = (): string => APP_STORE ? tr('Updates are installed by the App Store.') : tr('Updates are installed by the Microsoft Store.')
 
 /** Returns the updater, or null after explaining to the user why it is absent. */
 async function requireUpdater(ctx: ServiceContext): Promise<UpdaterLike | null> {
   if (FROM_STORE) {
-    setStatus({ state: 'idle', message: STORE_UPDATES })
+    setStatus({ state: 'idle', message: storeUpdates() })
     return null
   }
   if (!app.isPackaged) {
-    setStatus({ state: 'idle', message: 'Updates are disabled in development builds.' })
-    ctx.toast('info', 'Updates are disabled in development builds.')
+    setStatus({ state: 'idle', message: tr('Updates are disabled in development builds.') })
+    ctx.toast('info', tr('Updates are disabled in development builds.'))
     return null
   }
   const instance = await loadUpdater(ctx)
   if (!instance) {
-    setStatus({ state: 'error', message: 'Updates are not available for this installation.' })
-    ctx.toast('error', 'Updates are not available for this installation.')
+    setStatus({ state: 'error', message: tr('Updates are not available for this installation.') })
+    ctx.toast('error', tr('Updates are not available for this installation.'))
   }
   return instance
 }
@@ -404,25 +406,25 @@ const mod: ServiceModule = {
       try {
         parsed = new URL(url)
       } catch {
-        throw new Error(`"${url}" is not a valid link.`)
+        throw new Error(tr('"{url}" is not a valid link.', { url }))
       }
       if (!ALLOWED_EXTERNAL.has(parsed.protocol)) {
-        ctx.toast('warn', 'That type of link cannot be opened.')
-        throw new Error('That type of link cannot be opened.')
+        ctx.toast('warn', tr('That type of link cannot be opened.'))
+        throw new Error(tr('That type of link cannot be opened.'))
       }
       try {
         await shell.openExternal(parsed.toString())
       } catch (err) {
         log.error(`app: openExternal failed for ${url}`, err)
-        ctx.toast('error', 'Could not open that link in your browser.')
-        throw new Error('Could not open that link in your browser.')
+        ctx.toast('error', tr('Could not open that link in your browser.'))
+        throw new Error(tr('Could not open that link in your browser.'))
       }
     })
 
     ctx.handle('app:showItemInFolder', async (target) => {
       if (!target || !existsSync(target)) {
-        ctx.toast('warn', 'That file is no longer on disk.')
-        throw new Error(`Nothing to reveal at "${target}"`)
+        ctx.toast('warn', tr('That file is no longer on disk.'))
+        throw new Error(tr('Nothing to reveal at "{target}"', { target }))
       }
       shell.showItemInFolder(explorerPath(target))
     })
@@ -436,13 +438,13 @@ const mod: ServiceModule = {
        * been moved leaves the control spinning and the app unable to close.
        */
       if (!target || !existsSync(target)) {
-        ctx.toast('warn', 'That location is no longer on disk.')
-        throw new Error(`Nothing to open at "${target}"`)
+        ctx.toast('warn', tr('That location is no longer on disk.'))
+        throw new Error(tr('Nothing to open at "{target}"', { target }))
       }
       const failure = await shell.openPath(explorerPath(target))
       if (failure) {
         log.error(`app: openPath failed for ${target}: ${failure}`)
-        ctx.toast('error', `Could not open "${target}".`)
+        ctx.toast('error', tr('Could not open "{target}".', { target }))
         throw new Error(failure)
       }
     })
@@ -456,8 +458,8 @@ const mod: ServiceModule = {
         await instance.checkForUpdates()
       } catch (err) {
         log.error('update: check failed', err)
-        setStatus({ state: 'error', message: CHECK_FAILED })
-        ctx.toast('error', CHECK_FAILED)
+        setStatus({ state: 'error', message: checkFailed() })
+        ctx.toast('error', checkFailed())
       }
     })
 
@@ -480,7 +482,7 @@ const mod: ServiceModule = {
       } catch (err) {
         log.error('update: download failed', err)
         setStatus(downloadFailed())
-        ctx.toast('error', DOWNLOAD_FAILED)
+        ctx.toast('error', downloadFailedText())
       }
     })
 
@@ -492,7 +494,7 @@ const mod: ServiceModule = {
       if (await openDownload()) return
       // Nothing found to install (the assistant, or a button left from before a check): downloading would only fail.
       if (status.state !== 'ready' && !release.version) {
-        ctx.toast('info', NO_UPDATE)
+        ctx.toast('info', noUpdate())
         return
       }
       if (status.state !== 'ready') {
@@ -502,7 +504,7 @@ const mod: ServiceModule = {
         } catch (err) {
           log.error('update: download failed', err)
           setStatus(downloadFailed())
-          ctx.toast('error', DOWNLOAD_FAILED)
+          ctx.toast('error', downloadFailedText())
           return
         }
       }
@@ -528,7 +530,7 @@ const mod: ServiceModule = {
            */
           try {
             if (Notification.isSupported()) {
-              new Notification({ title: 'Updating AutoSermon', body: 'AutoSermon will restart when the update is installed.', silent: true }).show()
+              new Notification({ title: tr('Updating AutoSermon'), body: tr('AutoSermon will restart when the update is installed.'), silent: true }).show()
             }
           } catch (err) {
             log.warn('update: could not show the updating notice', err)

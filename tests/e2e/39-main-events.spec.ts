@@ -306,6 +306,7 @@ const DRIVEN: ReadonlySet<string> = new Set([
   'displays:changed',
   'library:changed',
   'settings:changed',
+  'language:changed',
   'server:status',
   'recorder:status',
   'stream:state',
@@ -358,6 +359,26 @@ test.describe('settings:changed', () => {
     expect(await storeState<string>(h.page, 'view')).toBe('list')
     const stored = await storeState<Settings>(h.page, 'settings')
     expect(stored.ui.thumbWidth).toBe(173)
+  })
+})
+
+/* ================================================================ language */
+
+test.describe('language:changed', () => {
+  test('a language picked while the app runs carries its texts, and the window is drawn in it at once', async () => {
+    const page = (name: string) => h.page.locator('header nav').getByRole('button', { name, exact: true })
+    await expect(page('Presentation')).toBeVisible()
+
+    await clearEvents(h.page)
+    await invoke(h.page, 'settings:patch', { appLanguage: 'es' })
+    const spanish = await waitFor(h.page, 'language:changed', (e) => e.code === 'es')
+    expect(spanish.messages['Presentation']).toBe('Presentación')
+    await expect(page('Presentación')).toBeVisible()
+    await expect(page('Presentation')).toHaveCount(0)
+
+    await invoke(h.page, 'settings:patch', { appLanguage: 'en' })
+    await waitFor(h.page, 'language:changed', (e) => e.code === 'en')
+    await expect(page('Presentation')).toBeVisible()
   })
 })
 

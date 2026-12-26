@@ -1,4 +1,5 @@
 /** The recording and the stream as the page shows them, whichever of this computer and the ATEM makes each. */
+import { tr } from '@shared/i18n'
 import { useEffect, useState } from 'react'
 import { hms } from '@/lib/format'
 import { useStore } from '@/store'
@@ -57,7 +58,13 @@ export const useMinutesLeft = (disk: DiskSpace | null): number | null => {
 
 /** "5 h 20 min left". */
 export const timeLeft = (minutes: number | null): string =>
-  minutes === null ? '' : minutes < 60 ? `${minutes} min left` : minutes < 600 ? `${Math.floor(minutes / 60)} h ${minutes % 60} min left` : `${Math.floor(minutes / 60)} h left`
+  minutes === null
+    ? ''
+    : minutes < 60
+      ? tr('{minutes} min left', { minutes })
+      : minutes < 600
+        ? tr('{hours} h {minutes} min left', { hours: Math.floor(minutes / 60), minutes: minutes % 60 })
+        : tr('{hours} h left', { hours: Math.floor(minutes / 60) })
 
 export const useStreaming = (): Making & { atem: boolean } => {
   const { state, view, stream } = useLive()

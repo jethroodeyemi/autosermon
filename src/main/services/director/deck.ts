@@ -28,9 +28,14 @@
  * then its speaker's notes, which count for less (see `sayings`), and an
  * operator can add to them. A slide with no notes is read from its text boxes.
  */
+import { folded, isUnspaced, letters, paired, spaced } from '@shared/words'
+import { namedLanguage } from '../bible/names'
+import { heardLanguage, writtenInEnglish } from '../bible/spoken'
 import type { ServiceItem, Slide } from '@shared/types'
+import { asAsked } from '../transcription/asked'
 import { comparable } from '../transcription/detect'
 import { formatRef, parseReferences } from '../bible/parser'
+import BIBLE_WORDS from './bible-words.json'
 import SPEECH from './speech-words.json'
 
 export interface DeckMove {
@@ -274,18 +279,25 @@ const plainWord = (raw: string): string =>
 /** One spoken or written word as the follower compares it, or '' for one it ignores. */
 export const speechToken = (raw: string): string => {
   const word = plainWord(raw)
-  return RAW_STOPWORDS.has(word.toLowerCase().replace(/[^a-z]/g, '')) ? '' : comparable(word)
+  return RAW_STOPWORDS.has(letters(word)) ? '' : comparable(word)
 }
 
 const WORDS = /\s+/
-const tokens = (text: string): string[] => text.split(WORDS).map(speechToken).filter(Boolean)
+const tokens = (text: string): string[] => paired(spaced(text).split(WORDS)).map(speechToken).filter(Boolean)
 
 /** The words of `text` as the follower compares them: a verse's, to leave out of a slide's evidence. */
 export const wordsOf = (text: string): Set<string> => new Set(tokens(text))
 
 const pairsOf = (words: string[]): Set<string> => {
   const out = new Set<string>()
-  for (let i = 1; i < words.length; i += 1) out.add(`${words[i - 1]} ${words[i]}`)
+  for (let i = 1; i < words.length; i += 1) {
+    const w = words[i]!
+    const before = words[i - 1]!
+    // Two that share a character are one word and a bit: the pair is with the one before that.
+    if (isHalf(w) && isHalf(before) && before[1] === w[0]) {
+      if (i > 1) out.add(`${words[i - 2]} ${w}`)
+    } else out.add(`${before} ${w}`)
+  }
   return out
 }
 
@@ -363,24 +375,24 @@ const know = (slide: Slide, imported: boolean): Known => {
  */
 const ENDED = String.raw`(?=\s*[.!?])`
 /** No more than three words into its sentence, or the clause after a comma. */
-const OPENING = String.raw`(?<=(?:^|[.!?,]\s*)(?:[\w'’-]+\s+){0,3})`
+const OPENING = String.raw`(?<=(?:^|[.!?,]\s*)(?:[\p{L}\p{M}\p{N}_'’-]+\s+){0,3})`
 const NEXT = [
   // At the start of its sentence or clause, on its own: at once.
   new RegExp(String.raw`(?<=(?:^|[.!?,]\s*)(?:(?:okay|ok|so|yes|and|now|please),?\s+)?)next (?:slide|page)\b`, 'g'),
   // After a word or three, "the next slide", "that's the next slide": once its sentence or clause has ended.
-  new RegExp(String.raw`${OPENING}next (?:slide|page)(?:,? (?:please|again|now))*(?=\s*[.!?,])`, 'g'),
+  new RegExp(String.raw`${OPENING}next (?:slide|page)(?:,? (?:please|again|now))*(?=\s*[.!?,])`, 'gu'),
   /\b(?:my |the |our )?next point\b/g,
   /(?<!back to (?:the|that|our) )\bslide,? please\b/g,
   /\b(?:go|move|turn) (?:on )?(?:quickly )?to (?:the|our|my) next(?: one| slide| page| point)?\b/g,
   /\b(?:give me|can (?:i|we) (?:have|get)|show (?:me|us)) the next (?:slide|page)\b/g,
-  new RegExp(`${OPENING}(?:let'?s |we )?move on(?: please| now)?${ENDED}`, 'g')
+  new RegExp(`${OPENING}(?:let'?s |we )?move on(?: please| now)?${ENDED}`, 'gu')
 ]
 const BACK = [
   /\b(?:previous|last) slide\b/g,
   /\b(?:one|a) slide back\b/g,
   /\bthe slide before\b/g,
   /\bback (?:one|a) slide\b/g,
-  new RegExp(`${OPENING}go back(?: one| a slide| please)?${ENDED}`, 'g')
+  new RegExp(`${OPENING}go back(?: one| a slide| please)?${ENDED}`, 'gu')
 ]
 const GOTO = /\b(?:go to |back to |show )?slide (?:number )?(\d{1,3})\b/g
 /*
@@ -390,7 +402,7 @@ const GOTO = /\b(?:go to |back to |show )?slide (?:number )?(\d{1,3})\b/g
  * minutes later; "let's go back to the slide, please" did the same at 72:56.
  */
 const AGAIN = /\b(?:go )?back to (?:the|that|our) slides?\b/g
-const FIRST = /\b(?:go to|back to) the first slide\b/g
+const FIRST = /\b(?:go to|back to) (?:the )?first slide\b/g
 /*
  * A sermon's points, by number. Its slides are headed "1. Appreciation Before
  * Evaluation", "2. Shift from Park to Drive", and the preacher moves between
@@ -414,9 +426,12 @@ const NUMBERS: Record<string, string> = {
   eighteen: '18', nineteen: '19', twenty: '20'
 }
 
-/** "Lesson 3", "REASON TWO", "Point 1:" heading a slide: the point's number, as a string of digits. */
+/** "Lesson 3", "REASON TWO", "Point 1:" heading a slide, or "Lección 3" in a service in Spanish: the point's number, as a string of digits. */
 const headedPoint = (heading: string): string | undefined => {
-  const m = /^(?:lesson|reason|point|step|principle)\s+(?:no\.?\s*|number\s+|#\s*)?(\d{1,2}|[a-z]+)\b/i.exec(heading)
+  const asked = asAsked(heading)
+  const nth = asked === heading ? undefined : /^my ([a-z]+) point\b/.exec(asked)?.[1]
+  if (nth !== undefined) return String(ORDINALS[nth])
+  const m = /^(?:lesson|reason|point|step|principle)\s+(?:no\.?\s*|number\s+|#\s*)?(\d{1,2}|[a-z]+)\b/i.exec(asked)
   const n = m?.[1]?.toLowerCase()
   return n === undefined ? undefined : /^\d+$/.test(n) ? n : NUMBERS[n]
 }
@@ -500,9 +515,38 @@ const SPOKEN = SPEECH.share as Record<string, number>
  * as seldom used.
  */
 const rarity = (word: string): number => {
+  const known = inOtherWords()
+  if (known) return known.get(word) ?? 1
   const share = Math.max(SPOKEN[word] ?? 0.001, 0.001)
   return Math.min(1, Math.max(0.1, Math.log(1 / share) / Math.log(1000)))
 }
+
+/*
+ * The same for a service in another language, where no services were measured:
+ * from how often its Bible uses each word (tests/asr/bible-words.mjs, which
+ * has how nearly as good that was in English). Read when the first is needed.
+ */
+let others: { language: string; says: Map<string, number> | null } = { language: '', says: null }
+const inOtherWords = (): Map<string, number> | null => {
+  const language = heardLanguage() ?? ''
+  if (language === others.language) return others.says
+  const named = namedLanguage(language)
+  const lines = named ? (BIBLE_WORDS as Record<string, Record<string, string>>)[named === 'zh-hant' ? 'zh' : named] : undefined
+  const says = lines ? new Map(Object.entries(lines).flatMap(([n, words]) => words.split(' ').map((w): [string, number] => [w, Math.max(0.1, Number(n))]))) : null
+  others = { language, says }
+  return says
+}
+
+/**
+ * Chinese and Japanese are compared two characters at a time, each with the
+ * next (shared/words.ts `paired`): a word of theirs is about two characters,
+ * so of these as many again as there would be words.
+ */
+const isHalf = (word: string): boolean => word.length === 2 && isUnspaced(word)
+/** How much hearing a word says, as a part of all that is heard of a slide. */
+const evidenceOf = (word: string): number => (isHalf(word) ? rarity(word) / 2 : rarity(word))
+/** As many words in a row, counted as these are. */
+const inRow = (count: number, words: string[]): number => (words.some(isHalf) ? count * 2 - 1 : count)
 
 export interface DeckOptions {
   /**
@@ -534,7 +578,7 @@ const dot = (a: Float32Array, b: Float32Array): number => {
 }
 
 /** A word as heard, to match a paragraph's words again as it is put right (see `fresh`). */
-const heardWord = (w: string): string => w.toLowerCase().replace(/[’‘]/g, "'").replace(/[^a-z0-9']/g, '')
+const heardWord = (w: string): string => folded(w).replace(/[’‘]/g, "'").replace(/[^\p{L}\p{M}\p{N}']/gu, '')
 
 /*
  * A verse the app put up over the sermon's slides, and the slides taking the
@@ -611,15 +655,16 @@ const aligned = (was: string[], now: string[]): number[] => {
  * LINE_RUN): its heading, and its other lines, each as the follower compares
  * its words.
  */
-const lineCues = (title: string, own: string, alone: (word: string) => boolean, run = LINE_RUN): string[][] => {
-  const worth = (run: string[]): number => run.reduce((sum, w) => sum + rarity(w), 0)
+const lineCues = (title: string, own: string, alone: (word: string) => boolean, inLine = LINE_RUN): string[][] => {
+  const worth = (run: string[]): number => run.reduce((sum, w) => sum + evidenceOf(w), 0)
   const cues = new Map<string, string[]>()
   const heading = tokens(title)
   if (heading.length === 1 && rarity(heading[0]!) >= HEADING_ALONE && alone(heading[0]!)) cues.set(heading[0]!, heading)
   for (const line of [title, ...own.split('\n')]) {
     const words = tokens(line)
+    const run = inRow(inLine, words)
     // A line that names scripture is the verse's to follow (see `slideQuoting`), not words to listen for.
-    if (words.length < 2 || (words.length <= run && parseReferences(line).length > 0)) continue
+    if (words.length < 2 || (words.length <= run && parseReferences(writtenInEnglish(line)).length > 0)) continue
     const runs = words.length <= run ? [words] : Array.from({ length: words.length - run + 1 }, (_, k) => words.slice(k, k + run))
     for (const run of runs) if (worth(run) >= LINE_EVIDENCE) cues.set(run.join(' '), run)
   }
@@ -746,7 +791,7 @@ export class DeckFollower {
      * verse ("Isaiah 60") is a pointer, not a quotation, and quotes nothing.
      */
     item.slides.forEach((slide, i) => {
-      for (const ref of parseReferences(verseSeparators(slideText(slide)))) {
+      for (const ref of parseReferences(verseSeparators(writtenInEnglish(slideText(slide))))) {
         if (!formatRef(ref).includes(':') || ref.endChapter !== undefined) continue
         const last = Math.min(ref.endVerse ?? ref.verse, ref.verse + 40)
         for (let v = ref.verse; v <= last; v += 1) {
@@ -763,7 +808,7 @@ export class DeckFollower {
       const heading = (slide.title || slideText(slide).split('\n')[0] || '').trim()
       const n = /^(\d{1,2})\s*[.):]\s/.exec(heading)?.[1] ?? headedPoint(heading)
       if (n && !this.points.has(Number(n))) this.points.set(Number(n), i)
-      this.pointLines[i] = new Set([...slideText(slide).matchAll(/^\s*point\s*(\d{1,2})\b/gim)].map((m) => Number(m[1])))
+      this.pointLines[i] = new Set(slideText(slide).split('\n').flatMap((line) => /^\s*point\s*(\d{1,2})\b/i.exec(asAsked(line))?.[1] ?? []).map(Number))
     })
     const slidesWith = new Map<string, number>()
     for (const k of this.known) for (const w of k.words.keys()) slidesWith.set(w, (slidesWith.get(w) ?? 0) + 1)
@@ -800,7 +845,7 @@ export class DeckFollower {
       if (said.has(w)) {
         got += weight
         hits += 1
-        evidence += rarity(w) * counts
+        evidence += evidenceOf(w) * counts
       }
     }
     let pairs = 0
@@ -883,7 +928,7 @@ export class DeckFollower {
     const k = this.known[i]
     if (!k || k.words.size === 0) return { words: 0, pairs: 0 }
     let words = 0
-    for (const [w, counts] of k.words) if (said.has(w) && !apart?.words.has(w)) words += rarity(w) * counts
+    for (const [w, counts] of k.words) if (said.has(w) && !apart?.words.has(w)) words += evidenceOf(w) * counts
     let pairs = 0
     for (const [p, counts] of k.pairs) {
       if (!saidPairs.has(p) || apart?.pairs.has(p)) continue
@@ -927,8 +972,9 @@ export class DeckFollower {
   private quotes(i: number, read: string[]): boolean {
     const shown = this.shows[i] ?? []
     const runs = new Set<string>()
-    for (let k = 0; k + 4 <= shown.length; k += 1) runs.add(shown.slice(k, k + 4).join(' '))
-    for (let k = 0; k + 4 <= read.length; k += 1) if (runs.has(read.slice(k, k + 4).join(' '))) return true
+    const run = inRow(4, read)
+    for (let k = 0; k + run <= shown.length; k += 1) runs.add(shown.slice(k, k + run).join(' '))
+    for (let k = 0; k + run <= read.length; k += 1) if (runs.has(read.slice(k, k + run).join(' '))) return true
     return false
   }
 
@@ -1061,10 +1107,9 @@ export class DeckFollower {
    * (see `reheard`). Empty when there is nothing new.
    */
   fresh(line: string, text: string): string {
-    const kept = text
-      .split(WORDS)
-      .filter(Boolean)
-      .map((w) => ({ w, t: speechToken(w) }))
+    const raw = spaced(text).split(WORDS).filter(Boolean)
+    const kept = paired(raw)
+      .map((w, at) => ({ w: raw[at]!, at, t: speechToken(w) }))
       .filter((x) => x.t)
     const now = kept.map((x) => x.t)
     const was = this.paragraphs.get(line)
@@ -1087,7 +1132,13 @@ export class DeckFollower {
       }
       this.spoken.set(line, raw.map((w, k) => ({ w, at: same[k]! >= 0 ? before![same[k]!]!.at : null })))
     }
-    return fresh.map((k) => kept[k]!.w).join(' ')
+    if (!isUnspaced(text)) return fresh.map((k) => kept[k]!.w).join(' ')
+    // Each of these is a character and the one after it: the stretches they make up, kept apart.
+    const on = new Set(fresh.flatMap((k) => (isHalf(kept[k]!.t) ? [kept[k]!.at, kept[k]!.at + 1] : [kept[k]!.at])))
+    return raw
+      .map((w, at) => (on.has(at) ? w : on.has(at - 1) ? '|' : ''))
+      .filter(Boolean)
+      .join(' ')
   }
 
   /**
@@ -1097,7 +1148,7 @@ export class DeckFollower {
    * id. Only requests beyond those already acted on for it are returned.
    */
   requests(line: string, text: string, at: number = Date.now()): DeckMove[] {
-    const all = slideRequests(text)
+    const all = slideRequests(asAsked(text))
     const done = this.asked.get(line) ?? 0
     if (all.length > done) this.asked.set(line, all.length)
     // Requests the recogniser took out of this paragraph as it settled, to begin the next one with (see CARRIED_MS).

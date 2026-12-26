@@ -6,6 +6,7 @@
  * here or there. A removal is an editor edit like any other, so it is undone
  * with Ctrl+Z and saved with the slide.
  */
+import { tr } from '@shared/i18n'
 import React from 'react'
 import type { SlideAction } from '@shared/types'
 import { describeSlideAction } from '@shared/slide-actions'
@@ -20,15 +21,15 @@ export const InspectorActions: React.FC<{
   return (
     <div className={s.section} data-slide-actions-list>
       <div className={s.rowBetween}>
-        <span className={s.secLabel}>Actions</span>
+        <span className={s.secLabel}>{tr('Actions')}</span>
         {actions.length > 1 && (
           <button type="button" className={s.textBtn} onClick={() => onChange([])}>
-            Remove all
+            {tr('Remove all')}
           </button>
         )}
       </div>
       {actions.length === 0 ? (
-        <p className={s.note}>None</p>
+        <p className={s.note}>{tr('None')}</p>
       ) : (
         actions.map((action) => {
           const label = describeSlideAction(action, names)
@@ -40,8 +41,8 @@ export const InspectorActions: React.FC<{
               <button
                 type="button"
                 className={s.miniBtn}
-                title="Remove"
-                aria-label={`Remove ${label}`}
+                title={tr('Remove')}
+                aria-label={tr('Remove {label}', { label })}
                 onClick={() => onChange(actions.filter((a) => a.id !== action.id))}
               >
                 ×

@@ -3,6 +3,7 @@
  * placeholder: the screens' own sizes, the common ones, and any other typed,
  * as ProPresenter's Size menu has them (shared/sizes.ts).
  */
+import { tr } from '@shared/i18n'
 import React, { useState } from 'react'
 import type { Output, SlideCanvas } from '@shared/types'
 import { COMMON_SIZES, readSize, sameSize, SIDE_MAX, SIDE_MIN, sizeOf, sizeText } from '@shared/sizes'
@@ -62,21 +63,21 @@ const SizeFields: React.FC<{ value: SlideCanvas; onSubmit: (size: SlideCanvas) =
     <Modal
       open
       onClose={onClose}
-      title="Custom size"
+      title={tr('Custom size')}
       width={360}
       zIndex={95}
       footer={
         <>
-          <Button onClick={onClose}>Cancel</Button>
+          <Button onClick={onClose}>{tr('Cancel')}</Button>
           <Button variant="primary" disabled={!size} onClick={done}>
-            OK
+            {tr('OK')}
           </Button>
         </>
       }
     >
       <div style={{ display: 'flex', gap: 12 }}>
-        {field('Width', width, setWidth, true)}
-        {field('Height', height, setHeight, false)}
+        {field(tr('Width'), width, setWidth, true)}
+        {field(tr('Height'), height, setHeight, false)}
       </div>
     </Modal>
   )
@@ -109,7 +110,7 @@ export const SizeSelect: React.FC<
       >
         {!isCommon(value) && <option value={keyOf(value)}>{sizeText(value)}</option>}
         {screens && outputs.length > 0 && (
-          <optgroup label="Screens">
+          <optgroup label={tr('Screens')}>
             {outputs.map((o) => (
               <option key={o.id} value={`${SCREEN}${o.id}`}>
                 {screenLabel(o)}
@@ -117,14 +118,14 @@ export const SizeSelect: React.FC<
             ))}
           </optgroup>
         )}
-        <optgroup label="Common sizes">
+        <optgroup label={tr('Common sizes')}>
           {COMMON_SIZES.map((c) => (
             <option key={keyOf(c)} value={keyOf(c)}>
               {sizeText(c)}
             </option>
           ))}
         </optgroup>
-        <option value={CUSTOM}>Custom…</option>
+        <option value={CUSTOM}>{tr('Custom…')}</option>
       </Select>
       <SizeDialog open={typing} value={value} onSubmit={pick} onClose={() => setTyping(false)} />
     </>
@@ -141,12 +142,12 @@ export const sizeMenuItems = (
 ): MenuItemSpec[] => [
   ...(outputs.length > 0
     ? [
-        { header: true, label: 'Screens' },
+        { header: true, label: tr('Screens') },
         ...outputs.map((o): MenuItemSpec => ({ label: screenLabel(o), onSelect: () => pick(sizeOf(o)) }))
       ]
     : []),
-  { header: true, label: 'Common sizes' },
+  { header: true, label: tr('Common sizes') },
   ...COMMON_SIZES.map((c): MenuItemSpec => ({ label: sizeText(c), checked: value !== null && sameSize(c, value), onSelect: () => pick(c) })),
   { sep: true },
-  { label: 'Custom…', right: value && !isCommon(value) ? sizeText(value) : undefined, checked: value !== null && !isCommon(value), onSelect: custom }
+  { label: tr('Custom…'), right: value && !isCommon(value) ? sizeText(value) : undefined, checked: value !== null && !isCommon(value), onSelect: custom }
 ]

@@ -17,16 +17,24 @@ name: Build
 #
 # Repository secrets: DO_KEY_ID and DO_SECRET_KEY (the bucket's own key) and
 # DATABASE_URL (the site's database), for the publishing steps only; the
-# PARTNER_CENTER_* four, which let a release submit to the Microsoft Store.
+# PARTNER_CENTER_* four, which let a release submit to the Microsoft Store, and
+# the MAS_* three, for the Mac App Store (the app-store job).
 
 on:
   push:
     tags: ['v*']
   workflow_dispatch:
+    inputs:
+      only:
+        description: What to try
+        type: choice
+        options: [everything, app store]
+        default: everything
 
 jobs:
   build:
     name: ${{ matrix.os }}
+    if: inputs.only != 'app store'
     strategy:
       fail-fast: false
       matrix:
@@ -308,3 +316,134 @@ jobs:
             release/*/*.exe
             release/*/*.AppImage
             release/*/*.dmg
+
+  # ----------------------------------------------------------- Mac App Store
+
+  # The App Store's copy: sandboxed, with the speech engine and the encoder
+  # inside, uploaded and submitted for review by a release. It runs once the
+  # repository variable APP_STORE is "true", which waits for the app record in
+  # App Store Connect and three secrets: MAS_CERTIFICATES_P12 (the Apple
+  # Distribution and Mac Installer Distribution certificates, in one file, as
+  # base64), MAS_CERTIFICATES_PASSWORD and MAS_PROFILE (the Mac App Store
+  # provisioning profile, as base64). The API key is the one that notarizes,
+  # and needs the App Manager role. A trial builds and checks it, and submits nothing.
+  app-store:
+    name: app store
+    needs: build
+    if: ${{ !cancelled() && (inputs.only == 'app store' || (vars.APP_STORE == 'true' && needs.build.result == 'success')) }}
+    runs-on: macos-latest
+    env:
+      PUBLISH: ${{ startsWith(github.ref, 'refs/tags/v') && !contains(github.ref_name, '-') }}
+      APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
+      APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run bible
+      - run: npm run build
+      - name: The speech engine and the encoder
+        run: node scripts/mas-bundle.mjs
+
+      - name: The certificates and the profile
+        env:
+          P12: ${{ secrets.MAS_CERTIFICATES_P12 }}
+          P12_PASSWORD: ${{ secrets.MAS_CERTIFICATES_PASSWORD }}
+          PROFILE: ${{ secrets.MAS_PROFILE }}
+          P8: ${{ secrets.APPLE_API_KEY_P8 }}
+        run: |
+          echo "$P12" | base64 --decode > "$RUNNER_TEMP/mas.p12"
+          echo "$PROFILE" | base64 --decode > "$RUNNER_TEMP/mas.provisionprofile"
+          mkdir -p "$HOME/.appstoreconnect/private_keys"
+          key="$HOME/.appstoreconnect/private_keys/AuthKey_$APPLE_API_KEY_ID.p8"
+          printf '%s' "$P8" > "$key"
+          keychain="$RUNNER_TEMP/mas.keychain-db"
+          pass=$(openssl rand -hex 16)
+          security create-keychain -p "$pass" "$keychain"
+          security set-keychain-settings -lut 21600 "$keychain"
+          security unlock-keychain -p "$pass" "$keychain"
+          security import "$RUNNER_TEMP/mas.p12" -P "$P12_PASSWORD" -A -f pkcs12 -k "$keychain"
+          security set-key-partition-list -S apple-tool:,apple: -s -k "$pass" "$keychain" >/dev/null
+          security list-keychains -d user -s "$keychain" $(security list-keychains -d user | tr -d '"')
+          rm -f "$RUNNER_TEMP/mas.p12"
+          name=$(security find-identity -v "$keychain" | sed -n 's/.*"Apple Distribution: \(.*\)"/\1/p' | head -1)
+          if [ -z "$name" ]; then echo "no Apple Distribution certificate in MAS_CERTIFICATES_P12"; exit 1; fi
+          {
+            echo "CSC_NAME=$name"
+            echo "APPLE_API_KEY=$key"
+            echo "VERSION=$(node -p "require('./package.json').version")"
+          } >> "$GITHUB_ENV"
+
+      - name: Build the package
+        run: |
+          # With the key in sight it would be notarized, which is for copies from outside the App Store.
+          env -u APPLE_API_KEY -u APPLE_API_KEY_ID -u APPLE_API_ISSUER npx electron-builder --mac mas --arm64 --publish never \
+            -c.mas.provisioningProfile="$RUNNER_TEMP/mas.provisionprofile" -c.buildVersion="$GITHUB_RUN_NUMBER"
+
+      # Signed for the App Store it opens only when the App Store installed it,
+      # so a copy signed ad hoc with the same sandbox is what is opened here.
+      - name: It opens in the sandbox
+        run: |
+          app="$RUNNER_TEMP/AutoSermon.app"
+          cp -R "release/$VERSION/mas-arm64/AutoSermon.app" "$app"
+          codesign --verify --deep --strict "$app"
+          test "$(plutil -extract LSMinimumSystemVersion raw "$app/Contents/Info.plist")" = 14.0
+          test "$(plutil -extract ITSAppUsesNonExemptEncryption raw "$app/Contents/Info.plist")" = false
+          codesign -d --entitlements - "$app/Contents/Resources/bundled/ffmpeg" 2>&1 | grep -q app-sandbox
+          # Signing added the app group its windows and helpers find each other by; what only a profile may give is left out.
+          codesign -d --xml --entitlements "$RUNNER_TEMP/app.plist" "$app"
+          grep -q application-groups "$RUNNER_TEMP/app.plist"
+          for key in com.apple.application-identifier com.apple.developer.team-identifier; do
+            /usr/libexec/PlistBuddy -c "Delete :$key" "$RUNNER_TEMP/app.plist" || true
+          done
+          rm -f "$app/Contents/embedded.provisionprofile"
+          codesign --force --deep --sign - --entitlements build/entitlements.mas.inherit.plist "$app"
+          codesign --force --sign - --entitlements "$RUNNER_TEMP/app.plist" "$app"
+          "$app/Contents/MacOS/AutoSermon" > "$RUNNER_TEMP/app.log" 2>&1 &
+          sleep 25
+          cat "$RUNNER_TEMP/app.log" | tail -40
+          kill -0 $! || { echo "it closed"; exit 1; }
+          kill $!
+
+      - name: Reach App Store Connect
+        run: |
+          node scripts/app-store-submit.mjs --check
+          xcrun altool --validate-app -f "$(ls release/$VERSION/*.pkg release/$VERSION/*/*.pkg 2>/dev/null | head -1)" -t macos --apiKey "$APPLE_API_KEY_ID" --apiIssuer "$APPLE_API_ISSUER"
+
+      - name: Upload it and submit it for review
+        if: env.PUBLISH == 'true'
+        run: |
+          xcrun altool --upload-app -f "$(ls release/$VERSION/*.pkg release/$VERSION/*/*.pkg 2>/dev/null | head -1)" -t macos --apiKey "$APPLE_API_KEY_ID" --apiIssuer "$APPLE_API_ISSUER"
+          node scripts/app-store-submit.mjs "$VERSION" "$GITHUB_RUN_NUMBER"
+
+      - name: Pictures of the app, for the listing
+        if: ${{ !cancelled() && inputs.only == 'app store' }}
+        env:
+          SHOTS_APP_STORE: '1'
+          SHOTS_FULL: '1'
+          SHOTS_SIZE: 1440x900
+          SHOTS_SCALE: '2'
+          SHOTS_TEXT: scripts/shots-text.json
+        run: |
+          SHOTS_TEXT= SHOTS_OUT="$RUNNER_TEMP/pictures/en" node scripts/shoot-site.mjs || echo "::warning::no pictures in en"
+          # The languages the App Store has a page in, where the speech engine of a Mac hears them.
+          for code in es pt fr de it nl pl ro ru ko zh ja vi; do
+            AUTOSERMON_LANGUAGE=$code SHOTS_OUT="$RUNNER_TEMP/pictures/$code" node scripts/shoot-site.mjs || echo "::warning::no pictures in $code"
+          done
+
+      - name: Keep what a trial made
+        if: ${{ !cancelled() && inputs.only == 'app store' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: app-store-trial
+          path: |
+            ${{ runner.temp }}/pictures
+            ${{ runner.temp }}/app.log
+          retention-days: 5
+          if-no-files-found: warn

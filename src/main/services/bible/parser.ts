@@ -15,9 +15,13 @@ import {
   bookByPrefix,
   bookNamePattern,
   findBook,
+  isEverydayWord,
   normaliseBookKey,
   verseCount
 } from './books'
+import { appLanguage } from '../../../shared/i18n'
+import { namedLanguage } from './names'
+import { heardLanguage, typedInEnglish, typedReadings, writtenInEnglish } from './spoken'
 
 /* -------------------------------------------------------- number words */
 
@@ -51,8 +55,8 @@ const NUMBER_WORDS: string[] = [
 
 /** Matches a whole run of adjacent number words, e.g. "one hundred and nineteen". */
 const NUMBER_RUN = new RegExp(
-  `\\b(?:${NUMBER_WORDS.join('|')})(?:[\\s-]+(?:${NUMBER_WORDS.join('|')}))*\\b`,
-  'gi'
+  `(?<![\\p{L}\\p{M}\\p{N}_])(?:${NUMBER_WORDS.join('|')})(?:[\\s-]+(?:${NUMBER_WORDS.join('|')}))*(?![\\p{L}\\p{M}\\p{N}_])`,
+  'giu'
 )
 
 interface ReadNumber {
@@ -236,6 +240,61 @@ const COMMA = /[ \t]*,[ \t]*/y
 const BEFORE_VERSE_WORD = /[ \t]*,[ \t]*|[ \t]+/y
 const AND = /[ \t]*,?[ \t]*and\b[ \t]*/iy
 
+/** What a number counts, and never follows a chapter or a verse: "John 5 minutes ago", "in Acts 3 thousand people were saved". */
+const MEASURES =
+  "hundred|thousand|million|billion|percent|per cent|minutes?|hours?|days|nights|weeks?|months?|years?|decades|centuries|times|dollars|pounds|euros|miles|cubits|shekels|o'clock"
+/**
+ * And what it counts in the telling: "in Luke 17, ten lepers were healed", "in
+ * Romans 12, 3 things". Not a word a verse opens with, "Colossians 3, 18 wives
+ * submit", nor one of these as a verse opens with it ("Luke 21, 26 men's hearts
+ * failing them"). Straight after a book the number is still the chapter, "in
+ * Acts 2 people were filled": a chapter alone puts nothing on the screens.
+ */
+const TOLD =
+  "people|persons|men(?!['’,]| (?:and brethren|shall|will|do|groan|that have|of israel)\\b)|women(?! received)|boys|girls|souls|sons|daughters|tribes|nations|kingdoms|disciples|apostles|angels|elders|prophets|priests|levites|" +
+  "kings(?!['’]| of (?:armies|the earth))|judges(?! and officers)|virgins|bridesmaids|lepers|spies|demons|soldiers|horsemen|chariots|thieves|robbers|" +
+  'sheep|goats|oxen|bulls|cows|camels|donkeys|horses|pigs|birds|sparrows|ravens|frogs|fish|fishes|loaves|baskets|jars|waterpots|coins|pieces|talents|minas|stones|trumpets|lamps|lampstands|candlesticks|seals|bowls|vials|churches|plagues|commandments|gates|pillars|feet|' +
+  'things|points|words|steps|ways|reasons|keys|lessons|principles|truths|promises|types|kinds|parts|stages|parables|miracles|signs|visions|dreams|questions|others(?! (?:said|mocking))|more(?= (?:people|men|women|[a-z]*[^isu]s)\\b)|' +
+  'were(?! (?:not|they|it|there|you)\\b)|are(?! (?:not|they|ye|you|we|all|the|thy|your|there|these)\\b)'
+/** What may stand between the two, "six water jars": words no verse opens with, unlike "young men" and "great men". */
+const SUCH =
+  '(?:(?:water|golden|gold|silver|bronze|smooth|foolish|barley|small|little|white|fat|lean|blind|sick|unclean|false|empty|full|new|other|different|important|simple|practical|main|key|powerful|big|whole|long|short|armed|mighty|hungry|righteous)[ \\t]+)?'
+const MEASURED = new RegExp(String.raw`^[ \t]+(?:${MEASURES})\b`)
+/** What makes the number before it a count, as the start of a pattern: a space and what is counted. */
+export const COUNTED_NEXT = String.raw`[ \t]+${SUCH}(?:${MEASURES}|${TOLD})\b`
+const COUNTED = new RegExp(`^${COUNTED_NEXT}`)
+/** Whether the number before `after` counts what follows, or is a year: "Romans 146 years", "Romans 146 BC". */
+export const isCountBefore = (after: string): boolean => COUNTED.test(after) || ERA.test(after)
+/** "And 2 of them", but not "and 18 of the same chapter". */
+const OF_THEM = /^[ \t]+of (?!(?:(?:the|that|this) )?(?:same|chapters?|bible|book|gospel|letter|epistle|\d)\b)/
+/** "In Isaiah 700 BC", "Romans 57 AD": a year. */
+const ERA = /^[ \t]+(?:B\.?C\.?(?:E\.?)?|A\.?D\.?|C\.?E\.?)(?![A-Za-z])/i
+/** "In Acts 3,000 people", "24/7": a number with more to it than a chapter. */
+const LONGER = /^(?:[.,]\d{3}(?!\d)|\/7\b)/
+/** Words a sentence, or the verse itself, goes on with after its number: "and 17 he says", "and 17 for God so loved". */
+const GOES_ON = new Set(
+  (
+    'a an the this that these those my your his her its our their he she it we they i you who whom whose which what when where while why how if for so but and or nor as at by in into on onto of off to from with without within unto upon about after before ' +
+    'is was are were be been has had have does do did will shall should would may might must can could let lets not no yes now then here there also again because thus therefore wherefore ' +
+    'says say said saying reads read reading tells tell told teaches teach shows show talks talk speaks speak goes go gives give makes make means mean explains describes reveals reminds declares begins starts ends continues deals brings puts takes comes calls helps gets points refers warns promises commands encourages challenges mentions states adds follows introduces records contains includes verse verses vs chapter chapters'
+  ).split(' ')
+)
+const PLURAL = /[^isu]s$/
+
+/**
+ * Whether the number ending at `end` counts the words after it, and is no
+ * verse: "John 3:1 and 3 things I want to show you", "and 4 great reasons",
+ * "to 5 thousand people". Lower case only: the recogniser writes a capital
+ * where the verse's own words begin.
+ */
+const counts = (s: string, end: number): boolean => {
+  const after = s.slice(end, end + 60)
+  if (COUNTED.test(after) || OF_THEM.test(after)) return true
+  const [, one = '', two = ''] = /^[ \t]+([a-z]+)(?:[ \t]+([a-z]+))?/.exec(after) ?? []
+  if (!one || GOES_ON.has(one)) return false
+  return PLURAL.test(one) || (two !== '' && !GOES_ON.has(two) && PLURAL.test(two))
+}
+
 /** A book name starting exactly here — its own regex, so the scan's position is left alone. */
 let bookHereRe: RegExp | null = null
 const bookStartsAt = (s: string, pos: number): boolean => {
@@ -274,6 +333,9 @@ const intAt = (s: string, pos: number): number => {
  */
 const opensSentence = (s: string, sepStart: number, numberStart: number, numberEnd: number): boolean =>
   /^[ \t]*\.[ \t]+$/.test(s.slice(sepStart, numberStart)) && /^[ \t]+[a-z]/.test(s.slice(numberEnd))
+
+const isVerse = (book: BibleBook, chapter: number, verse: number): boolean =>
+  chapter >= 1 && chapter <= book.chapters && verse >= 1 && verse <= verseCount(book.index, chapter)
 
 const MAX_REFS = 64
 
@@ -379,7 +441,7 @@ const parseBody = (s: string, pos: number, book: BibleBook): Body | null => {
         i = INT.lastIndex
       } else if (dashEnd >= 0) {
         const a = intAt(s, dashEnd)
-        if (a >= 0) {
+        if (a >= 0 && !COUNTED.test(s.slice(INT.lastIndex))) {
           let after = INT.lastIndex
           const colonEnd = at(COLON, s, after)
           if (colonEnd >= 0) {
@@ -443,13 +505,14 @@ const parseBody = (s: string, pos: number, book: BibleBook): Body | null => {
          *
          * The next verse joins the range. A later one is a verse of its own, as
          * after a comma. Anything else is the sentence going on — "verse 16 and
-         * 3 things", "Genesis 1:1 and 2 Timothy" — and ends the list.
+         * 3 things" (see counts), "Genesis 1:1 and 2 Timothy" — and ends the list.
          */
         const andEnd = at(AND, s, i)
         if (andEnd < 0 || bookStartsAt(s, andEnd)) return
         const also = intAt(s, andEnd)
         if (also < 0) return
         const afterAlso = INT.lastIndex
+        if (counts(s, afterAlso)) return
         const last = refs[refs.length - 1]
         if (!last || last.chapter !== chapter || last.endChapter !== undefined) return
         // "and 4:2" is another chapter; "and 2." is only the end of the sentence.
@@ -468,6 +531,7 @@ const parseBody = (s: string, pos: number, book: BibleBook): Body | null => {
         continue
       }
       const afterNext = INT.lastIndex
+      if (counts(s, afterNext)) return
 
       const colonEnd = at(COLON, s, afterNext)
       if (colonEnd >= 0) {
@@ -495,11 +559,29 @@ const parseBody = (s: string, pos: number, book: BibleBook): Body | null => {
     }
   }
 
+  // "Jude, verse 24", "Philemon v. 6": a book of one chapter is cited by its verse.
+  let alone = false
+  if (book.chapters === 1 && !strict) {
+    const gapEnd = at(BEFORE_VERSE_WORD, s, i)
+    const wordEnd = gapEnd < 0 ? -1 : at(VERSE_WORD, s, gapEnd)
+    const verseAt = wordEnd < 0 ? -1 : at(WS, s, wordEnd)
+    if (verseAt >= 0 && isVerse(book, 1, intAt(s, verseAt))) {
+      alone = true
+      i = verseAt
+    }
+  }
+
   const first = intAt(s, i)
   if (first < 0) return null
   i = INT.lastIndex
+  if (alone) strict = true
+  if (!strict && (MEASURED.test(s.slice(i)) || ERA.test(s.slice(i)))) return null
+  const longer = LONGER.exec(s.slice(i))?.[0]
+  // "Psalm 119,105" is a chapter and a verse it has.
+  if (longer && (longer[0] === '/' ? first === 24 : !isVerse(book, first, Number(longer.slice(1))))) return null
 
-  if (book.chapters === 1 && !strict) {
+  if (alone) verseSequence(1, first)
+  else if (book.chapters === 1 && !strict) {
     /*
      * Jude 3 / Philemon 6 / 3 John 4 name a verse, not a chapter.
      *
@@ -595,11 +677,12 @@ const parseBody = (s: string, pos: number, book: BibleBook): Body | null => {
 
     if (!done && verse < 0) {
       // Spoken form: "John 3 16". Only accepted when the number really is a
-      // verse of that chapter, so "Psalm 23 1000 years ago" stays whole-chapter.
+      // verse of that chapter, so "Psalm 23 1000 years ago" stays whole-chapter,
+      // and not the number of the next book, "Romans 8 1 Corinthians 13".
       const spaceEnd = at(SPACE, s, i)
-      if (spaceEnd >= 0) {
+      if (spaceEnd >= 0 && !bookStartsAt(s, spaceEnd)) {
         const v = intAt(s, spaceEnd)
-        if (v >= 1 && v <= verseCount(book.index, chapter)) {
+        if (isVerse(book, chapter, v) && !COUNTED.test(s.slice(INT.lastIndex)) && !/^,\d{3}(?!\d)/.test(s.slice(INT.lastIndex))) {
           verse = v
           i = INT.lastIndex
         }
@@ -664,12 +747,19 @@ export function parseReferences(text: string): VerseRef[] {
 
   while ((m = re.exec(s)) !== null) {
     if (out.length >= MAX_REFS) break
+    // The end of a word in another language, or of one held apart (spoken.ts): "și Ioan" is "and John", not 1 John ("i John").
+    if (m.index > 0 && s[m.index - 1]! > '\u007f' && /[\p{L}\p{M}\u2060]/u.test(s[m.index - 1]!)) {
+      re.lastIndex = m.index + 1
+      continue
+    }
     const key = normaliseBookKey(m[1])
     const book = findBook(key)
     if (!book) continue
 
     const body = parseBody(s, re.lastIndex, book)
     if (!body || body.refs.length === 0) continue
+    // "The numbers chapter 6 verse 24" is the book all the same.
+    if (!body.strict && isEverydayWord(s, m.index, m[1]!)) continue
 
     /*
      * An alias that is also an English word needs more than a colon.
@@ -739,6 +829,51 @@ const rangeOnToSameBook = (s: string, body: Body, book: BibleBook): number => {
 /** A typed reference split at its first digit: the book as typed, then the rest. */
 const TYPED_BOOK = /^\s*((?:[1-3]\s*)?[a-z][a-z\s.']*?)\s*(\d[\s\S]*)$/i
 
+const endOf = (ref: VerseRef): number => (ref.endChapter ?? ref.chapter) * 1000 + (ref.endVerse ?? ref.verse)
+/** "Genesis 1:1 to 2:3" in a Spanish app, where the name is the same and "to" is not: the same references, going as far as English takes them. */
+const asFarAsEnglish = (refs: VerseRef[], text: string): VerseRef[] => {
+  const english = parseReferences(text)
+  const same = english.length === refs.length && english.every((ref, i) => ref.bookIndex === refs[i]!.bookIndex && ref.chapter === refs[i]!.chapter && ref.verse === refs[i]!.verse)
+  return same && english.some((ref, i) => endOf(ref) > endOf(refs[i]!)) ? english : refs
+}
+
+/** A reference typed in a language other than English: its first reading that is in the Bible, else its first. */
+const typedIn = (text: string, language: string | null, begun = true): VerseRef[] => {
+  let past: VerseRef[] = []
+  for (const english of language ? typedReadings(text, language, begun) : []) {
+    const refs = asFarAsEnglish(parseReferences(english), text).map((ref) => ({ ...ref, shortForm: true }))
+    if (refs.length > 0 && !refs[0]!.pastTheEnd) return refs
+    if (past.length === 0) past = refs
+  }
+  return past
+}
+
+/** The app's language and the sermon's, null where that is English. */
+const ownLanguages = (): [string | null, string | null] => [namedLanguage(appLanguage()), namedLanguage(heardLanguage())]
+
+/** The references in a search, which may be only words, as the app's language or the sermon's writes them, or English. */
+export const searchedReferences = (text: string): VerseRef[] => {
+  for (const language of new Set(ownLanguages())) {
+    const refs = typedIn(text, language, false)
+    if (refs.length > 0) return refs
+  }
+  return parseReferences(text)
+}
+
+/**
+ * The references in text written in the app's language or the sermon's, as on
+ * a slide. The books' English names are read in any of them; what English
+ * shortens them to is not, or "Am 3.12." would be Amos and not a date.
+ */
+export const writtenReferences = (text: string): VerseRef[] => {
+  const own = new Set(ownLanguages().filter((language) => language !== null))
+  for (const language of own) {
+    const refs = parseReferences(writtenInEnglish(text, language))
+    if (refs.length > 0) return asFarAsEnglish(refs, text)
+  }
+  return own.size > 0 ? [] : parseReferences(text)
+}
+
 /**
  * A reference someone typed: the chapter browser, the command palette, the
  * assistant. The whole input is the reference, so the book may be written any
@@ -746,14 +881,31 @@ const TYPED_BOOK = /^\s*((?:[1-3]\s*)?[a-z][a-z\s.']*?)\s*(\d[\s\S]*)$/i
  * "Songs 2" is an alias that is also a word, which a sentence has to earn with
  * a colon; "ez 3" is the start of a name, read as the first book it starts
  * (Ezra before Ezekiel). Anything parseReferences reads is read the same.
+ *
+ * In an app in Spanish it is Spanish before it is English: "Ez 3" is Ezequiel.
  */
 export function parseTypedReference(text: string): VerseRef[] {
+  if (!text) return []
+  const [app, sermon] = ownLanguages()
+  const own = typedIn(text, app)
+  if (own.length > 0 && !own[0]!.pastTheEnd) return own
   const refs = parseReferences(text)
-  if (refs.length > 0 || !text) return refs
-  const m = TYPED_BOOK.exec(prepare(text))
-  if (!m) return []
-  const book = findBook(m[1]) ?? bookByPrefix(m[1])
-  return book ? parseReferences(`${book.name} ${m[2]}`).map((ref) => ({ ...ref, shortForm: true })) : []
+  // The Italian "1 Re 3" holds the English "Re 3": English only when the whole name typed is an English one.
+  const named = TYPED_BOOK.exec(prepare(text))
+  if (refs.length > 0 && (!named || findBook(named[1]))) return own.length > 0 && refs[0]!.pastTheEnd ? own : refs
+  const preached = sermon === app ? [] : typedIn(text, sermon)
+  if (preached.length > 0) return preached
+  if (own.length > 0) return own
+  // In another language: "Juan 3:16", "Johannes 3,16", "요한복음 3장 16절".
+  // Only when the whole name typed is one: "1 jo 4:8" is a start of "1 John", not a 1 and the Portuguese Job.
+  const english = typedInEnglish(text.normalize('NFKC'), (t) => {
+    const whole = TYPED_BOOK.exec(prepare(t))
+    return Boolean(whole && findBook(whole[1])) && parseReferences(t).length > 0
+  })
+  if (english) return parseReferences(english).map((ref) => ({ ...ref, shortForm: true }))
+  if (refs.length > 0 || !named) return refs
+  const book = findBook(named[1]) ?? bookByPrefix(named[1])
+  return book ? parseReferences(`${book.name} ${named[2]}`).map((ref) => ({ ...ref, shortForm: true })) : []
 }
 
 /** Human form of a reference: "John 3:16", "Romans 8:1-4", "Psalm 23". */

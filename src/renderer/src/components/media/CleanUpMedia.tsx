@@ -5,18 +5,18 @@
  * They are left by a picture swapped on a slide, a cue deleted in the media
  * dock, a restore. Main says which they are, and asks again as they go.
  */
+import { tr, trn } from '@shared/i18n'
 import React, { useEffect, useMemo, useState } from 'react'
 import type { Id, MediaAsset, UnusedMedia } from '@shared/types'
 import { assetSrc } from '@shared/media'
 import { useStore } from '@/store'
 import { Button, ConfirmDialog, Modal, Spinner, useToast } from '@/components/ui'
-import { TRASH } from '@/lib/trash'
+import { moveToTrash, RECYCLE_BIN } from '@/lib/trash'
 import { bytes } from './shared'
 import s from './media.module.css'
 
 const errorText = (err: unknown): string => (err instanceof Error ? err.message : String(err))
 
-const countText = (n: number): string => `${n} file${n === 1 ? '' : 's'}`
 
 const sizeOf = (list: readonly MediaAsset[]): number => list.reduce((sum, a) => sum + a.size, 0)
 
@@ -81,12 +81,14 @@ export const CleanUpMediaDialog: React.FC<{ open: boolean; onClose: () => void }
       push(
         'success',
         permanently
-          ? `${countText(done.files)} (${bytes(done.bytes)}) deleted.`
-          : `${countText(done.files)} (${bytes(done.bytes)}) moved to the ${TRASH}.`
+          ? trn(done.files, '{n} file ({size}) deleted.', '{n} files ({size}) deleted.', { size: bytes(done.bytes) })
+          : RECYCLE_BIN
+            ? trn(done.files, '{n} file ({size}) moved to the Recycle Bin.', '{n} files ({size}) moved to the Recycle Bin.', { size: bytes(done.bytes) })
+            : trn(done.files, '{n} file ({size}) moved to the Trash.', '{n} files ({size}) moved to the Trash.', { size: bytes(done.bytes) })
       )
       onClose()
     } catch (err) {
-      push('error', `Could not clean up. ${errorText(err)}`)
+      push('error', tr('Could not clean up. {reason}', { reason: errorText(err) }))
     } finally {
       setBusy(false)
     }
@@ -97,22 +99,22 @@ export const CleanUpMediaDialog: React.FC<{ open: boolean; onClose: () => void }
       <Modal
         open={open}
         onClose={onClose}
-        title="Clean up media"
+        title={tr('Clean up media')}
         width={560}
         footer={
           list.length > 0 ? (
             <>
               <Button autoFocus onClick={onClose}>
-                Cancel
+                {tr('Cancel')}
               </Button>
               <Button variant="danger" disabled={busy || chosen.length === 0} onClick={() => void clean(false)}>
                 {busy ? <Spinner /> : null}
-                Move to {TRASH}
+                {moveToTrash()}
               </Button>
             </>
           ) : (
             <Button variant="primary" autoFocus onClick={onClose}>
-              Done
+              {tr('Done')}
             </Button>
           )
         }
@@ -122,13 +124,13 @@ export const CleanUpMediaDialog: React.FC<{ open: boolean; onClose: () => void }
         ) : !found ? (
           <Spinner />
         ) : list.length === 0 ? (
-          <p className={s.ask}>No unused files</p>
+          <p className={s.ask}>{tr('No unused files')}</p>
         ) : (
           <>
             <label className={s.all}>
               <input
                 type="checkbox"
-                aria-label="Select all"
+                aria-label={tr('Select all')}
                 checked={chosen.length === list.length}
                 ref={(el) => {
                   if (el) el.indeterminate = chosen.length > 0 && chosen.length < list.length
@@ -136,7 +138,7 @@ export const CleanUpMediaDialog: React.FC<{ open: boolean; onClose: () => void }
                 onChange={(e) => setPicked(e.target.checked ? new Set(list.map((a) => a.id)) : new Set())}
               />
               <span style={{ flex: 1 }}>
-                {chosen.length} of {list.length} selected
+                {trn(list.length, '{chosen} of {n} selected', '{chosen} of {n} selected', { chosen: chosen.length })}
               </span>
               <span>{bytes(sizeOf(chosen))}</span>
             </label>
@@ -157,7 +159,7 @@ export const CleanUpMediaDialog: React.FC<{ open: boolean; onClose: () => void }
                     <span className={s.name} title={a.name}>
                       {a.name}
                     </span>
-                    {earlier.has(a.id) && <span className={s.sub}>Used before the last restore</span>}
+                    {earlier.has(a.id) && <span className={s.sub}>{tr('Used before the last restore')}</span>}
                   </span>
                   <span className={s.size}>{bytes(a.size)}</span>
                 </label>
@@ -168,10 +170,14 @@ export const CleanUpMediaDialog: React.FC<{ open: boolean; onClose: () => void }
       </Modal>
       <ConfirmDialog
         open={refused}
-        title="Delete permanently?"
+        title={tr('Delete permanently?')}
         danger
-        confirmLabel="Delete permanently"
-        message={`${countText(chosen.length)} can't be moved to the ${TRASH}`}
+        confirmLabel={tr('Delete permanently')}
+        message={
+          RECYCLE_BIN
+            ? trn(chosen.length, "{n} file can't be moved to the Recycle Bin", "{n} files can't be moved to the Recycle Bin")
+            : trn(chosen.length, "{n} file can't be moved to the Trash", "{n} files can't be moved to the Trash")
+        }
         onConfirm={() => void clean(true)}
         onClose={() => setRefused(false)}
       />

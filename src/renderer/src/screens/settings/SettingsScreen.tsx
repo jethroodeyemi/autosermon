@@ -11,6 +11,7 @@
  * `store.patchSettings` patch, so a change made here is on disk before the row
  * finishes animating.
  */
+import { tr, trx } from '@shared/i18n'
 import React, { useCallback, useEffect, useRef, useState } from 'react'
 import type { AiProviderId, Settings } from '@shared/types'
 import { useStore } from '@/store'
@@ -58,18 +59,18 @@ export interface SettingsPageMeta {
 
 /** Page labels and tab names. A subtitle is optional; a page shows one only when its label needs it. */
 export const SETTINGS_PAGES: SettingsPageMeta[] = [
-  { id: 'account', label: 'Account' },
+  { id: 'account', get label() { return tr('Account') } },
   // Its id stays `version`, which it was before it took in the pages to show (pages/GeneralPage.tsx).
-  { id: 'version', label: 'General' },
-  { id: 'transcription', label: 'Transcription' },
+  { id: 'version', get label() { return tr('General') } },
+  { id: 'transcription', get label() { return tr('Transcription') } },
   {
     id: 'bible',
-    label: 'Bible & AI',
+    get label() { return tr('Bible & AI') },
     tabs: ['Detection', 'AI notes', 'General', 'Translations']
   },
   {
     id: 'ai',
-    label: 'AI providers'
+    get label() { return tr('AI providers') }
   },
   {
     id: 'display',
@@ -80,18 +81,18 @@ export const SETTINGS_PAGES: SettingsPageMeta[] = [
      * screen faces the platform, a foyer television faces neither, and a
      * windowed output faces the operator. The NDI tab went with the feature.
      */
-    label: 'Outputs',
+    get label() { return tr('Outputs') },
     tabs: ['Screens', 'Web display']
   },
   // The cameras, capture cards and sound inputs the screens can take live.
-  { id: 'inputs', label: 'Inputs', tabs: ['Video', 'Audio'] },
-  { id: 'themes', label: 'Themes', tabs: ['Slides', 'Props', 'Messages', 'Stage'] },
-  { id: 'songs', label: 'Songs & lyrics' },
-  { id: 'recovery', label: 'Recovery' },
-  { id: 'templates', label: 'Text import templates' },
+  { id: 'inputs', get label() { return tr('Inputs') }, tabs: ['Video', 'Audio'] },
+  { id: 'themes', get label() { return tr('Themes') }, tabs: ['Slides', 'Props', 'Messages', 'Stage'] },
+  { id: 'songs', get label() { return tr('Songs & lyrics') } },
+  { id: 'recovery', get label() { return tr('Recovery') } },
+  { id: 'templates', get label() { return tr('Text import templates') } },
   {
     id: 'integrations',
-    label: 'Integrations',
+    get label() { return tr('Integrations') },
     /*
      * Two tabs because the two halves point opposite ways: Services is what
      * AutoSermon sends out to ProPresenter and the rest, and ProPresenter
@@ -101,11 +102,33 @@ export const SETTINGS_PAGES: SettingsPageMeta[] = [
      */
     tabs: ['Services', 'ProPresenter import']
   },
-  { id: 'live', label: 'Live', tabs: ['Switcher', 'Recording', 'Streaming', 'Automatic switching'] },
-  { id: 'network', label: 'Network' },
+  { id: 'live', get label() { return trx('page', 'Live') }, tabs: ['Switcher', 'Recording', 'Streaming', 'Automatic switching'] },
+  { id: 'network', get label() { return tr('Network') } },
   { id: 'midi', label: 'MIDI' },
-  { id: 'hotkeys', label: 'Hotkeys' }
+  { id: 'hotkeys', get label() { return tr('Hotkeys') } }
 ]
+
+/** What each tab says. The tab itself is its English name everywhere: the store keeps it, and links open it by it. */
+const TAB_LABEL: Record<string, string> = {
+  get Detection() { return tr('Detection') },
+  get 'AI notes'() { return tr('AI notes') },
+  get General() { return tr('General') },
+  get Translations() { return tr('Translations') },
+  get Screens() { return tr('Screens') },
+  get 'Web display'() { return tr('Web display') },
+  get Video() { return tr('Video') },
+  get Audio() { return tr('Audio') },
+  get Slides() { return tr('Slides') },
+  get Props() { return tr('Props') },
+  get Messages() { return tr('Messages') },
+  get Stage() { return tr('Stage') },
+  get Services() { return tr('Services') },
+  get 'ProPresenter import'() { return tr('ProPresenter import') },
+  get Switcher() { return tr('Switcher') },
+  get Recording() { return tr('Recording') },
+  get Streaming() { return tr('Streaming') },
+  get 'Automatic switching'() { return tr('Automatic switching') }
+}
 
 /* ------------------------------------------------------- page chrome */
 
@@ -114,7 +137,7 @@ export const PageHead: React.FC<{ id: string; actions?: React.ReactNode }> = ({ 
   return (
     <div className={c.head}>
       <div className={c.headText}>
-        <h1 className={c.title}>{meta?.label ?? 'Settings'}</h1>
+        <h1 className={c.title}>{meta?.label ?? tr('Settings')}</h1>
         {meta?.sub ? <p className={c.sub}>{meta.sub}</p> : null}
       </div>
       {actions ? <div className={c.headActions}>{actions}</div> : null}
@@ -138,7 +161,7 @@ export const PageTabs: React.FC<{ tabs: string[]; value: string; onChange: (tab:
   onChange
 }) => (
   <div className={c.tabsWrap}>
-    <Tabs bordered value={value} options={tabs.map((t) => ({ value: t, label: t }))} onChange={onChange} />
+    <Tabs bordered value={value} options={tabs.map((t) => ({ value: t, label: TAB_LABEL[t] ?? t }))} onChange={onChange} />
   </div>
 )
 
@@ -150,7 +173,7 @@ export const useSettings = (): Settings | null => useStore((s) => s.settings)
 export const PageBusy: React.FC = () => (
   <div style={{ display: 'flex', alignItems: 'center', gap: 10, color: 'var(--fg-subtle)', fontSize: 13 }}>
     <Spinner />
-    Loading settings…
+    {tr('Loading settings…')}
   </div>
 )
 
@@ -238,7 +261,7 @@ export const SwitchRow: React.FC<{
       label={label}
       desc={desc}
       className={disabled ? c.disabledBlock : undefined}
-      title={title ?? `${name} — currently ${checked ? 'on' : 'off'}`}
+      title={title ?? (checked ? tr('{name} — currently on', { name }) : tr('{name} — currently off', { name }))}
       disabled={disabled}
       onClick={disabled ? undefined : () => onChange(!checked)}
     >
@@ -528,7 +551,7 @@ export const ColorRow: React.FC<{ label: React.ReactNode; value: string; onChang
           onChange={(hex) => {
             if (HEX_COLOR.test(hex)) held.change(hex.toLowerCase())
           }}
-          title={typeof label === 'string' ? label : 'Color'}
+          title={typeof label === 'string' ? label : tr('Color')}
         />
       </span>
     </Row>
@@ -593,7 +616,7 @@ export const SecretRow: React.FC<{
   provider: AiProviderId
   hasKey: boolean
   placeholder?: string
-}> = ({ label, desc, provider, hasKey, placeholder = 'Paste an API key' }) => {
+}> = ({ label, desc, provider, hasKey, placeholder = tr('Paste an API key') }) => {
   const [draft, setDraft] = useState('')
   const [busy, setBusy] = useState(false)
   const { push } = useToast()
@@ -601,18 +624,18 @@ export const SecretRow: React.FC<{
   const save = async (): Promise<void> => {
     const key = draft.trim()
     if (!key) {
-      push('warn', 'Enter a key before saving.')
+      push('warn', tr('Enter a key before saving.'))
       return
     }
     setBusy(true)
     try {
       await window.autosermon['settings:setSecret'](provider, key)
       setDraft('')
-      push('success', 'API key saved.')
+      push('success', tr('API key saved.'))
       // Every AI entry point reads the provider list; a new key must reach it now.
       void useStore.getState().refreshProviders()
     } catch (err) {
-      push('error', `Could not save the key. ${err instanceof Error ? err.message : String(err)}`)
+      push('error', tr('Could not save the key. {reason}', { reason: err instanceof Error ? err.message : String(err) }))
     } finally {
       setBusy(false)
     }
@@ -622,10 +645,10 @@ export const SecretRow: React.FC<{
     setBusy(true)
     try {
       await window.autosermon['settings:clearSecret'](provider)
-      push('info', 'API key removed.')
+      push('info', tr('API key removed.'))
       void useStore.getState().refreshProviders()
     } catch (err) {
-      push('error', `Could not remove the key. ${err instanceof Error ? err.message : String(err)}`)
+      push('error', tr('Could not remove the key. {reason}', { reason: err instanceof Error ? err.message : String(err) }))
     } finally {
       setBusy(false)
     }
@@ -637,10 +660,10 @@ export const SecretRow: React.FC<{
         {hasKey ? (
           <>
             <span className={c.status} style={{ color: 'var(--success)' }}>
-              Key saved
+              {tr('Key saved')}
             </span>
-            <Button onClick={() => void clear()} disabled={busy} title="Remove the stored key">
-              Clear
+            <Button onClick={() => void clear()} disabled={busy} title={tr('Remove the stored key')}>
+              {tr('Clear')}
             </Button>
           </>
         ) : (
@@ -651,7 +674,7 @@ export const SecretRow: React.FC<{
               value={draft}
               placeholder={placeholder}
               autoComplete="off"
-              title="API key"
+              title={tr('API key')}
               onChange={(e) => setDraft(e.target.value)}
               onKeyDown={(e) => {
                 if (e.key === 'Enter') void save()
@@ -659,7 +682,7 @@ export const SecretRow: React.FC<{
               style={{ width: 220, height: 26 }}
             />
             <Button variant="primary" onClick={() => void save()} disabled={busy || !draft.trim()}>
-              Save
+              {tr('Save')}
             </Button>
           </>
         )}
@@ -689,8 +712,8 @@ export const SettingsScreen: React.FC = () => {
   return (
     <PanelGroup id="settings" panels={PANELS} initialSizes={initialSizes} onSizes={onSizes} style={{ flex: 1, minHeight: 0 }}>
       <Pane>
-        <nav className={c.nav} aria-label="Settings sections">
-          <div className={c.navLabel}>Settings</div>
+        <nav className={c.nav} aria-label={tr('Settings sections')}>
+          <div className={c.navLabel}>{tr('Settings')}</div>
           {SETTINGS_PAGES.map((p) => (
             <button
               key={p.id}

@@ -9,6 +9,8 @@
 import type { Id, ItemKind, Playlist, SegmentKind, ServiceItem, Session } from '@shared/types'
 import { segmentSings } from '@shared/types'
 import { readsAsLyrics, slideWords, tooFewWords } from '@shared/lyrics'
+import { namesAnnouncements } from '@shared/service-names'
+import { wordCount } from '@shared/words'
 import { linkedIds } from '@shared/session-link'
 
 type Lists = ReadonlyArray<Pick<Playlist, 'id' | 'itemIds'>>
@@ -54,12 +56,11 @@ export const linkedKinds = (sessions: readonly Session[], playlists: Lists, item
 }
 
 /** Announcements are given in any order, and are told from a sermon by name. */
-const ANNOUNCEMENTS = /\bannouncements?\b|\bnotices\b/i
+const saysAnnouncements = (name: string): boolean => /\bannouncements?\b|\bnotices\b/i.test(name) || namesAnnouncements(name)
 
 /** Words, on its slides and in their notes, that a sermon has at least: a welcome slide or a short chorus has fewer. */
 const TALK_WORDS = 24
-const wordCount = (item: ServiceItem): number =>
-  item.slides.reduce((n, slide) => n + `${slideWords(slide).text} ${slide.notes ?? ''}`.split(/\s+/).filter(Boolean).length, 0)
+const wordsOn = (item: ServiceItem): number => item.slides.reduce((n, slide) => n + wordCount(`${slideWords(slide).text} ${slide.notes ?? ''}`), 0)
 
 /**
  * Whether what is spoken from `item` in this part is given in any order, as
@@ -68,10 +69,10 @@ const wordCount = (item: ServiceItem): number =>
  * Announcement & Offerings, Testimony", which reads as a testimony, and the
  * presentation itself was called Announcements.
  */
-export const inAnyOrder = (session: Session, item: ServiceItem): boolean => announces(session) || ANNOUNCEMENTS.test(item.name)
+export const inAnyOrder = (session: Session, item: ServiceItem): boolean => announces(session) || saysAnnouncements(item.name)
 
 const announces = (session: Session): boolean =>
-  session.kind === 'welcome' || session.kind === 'offering' || ANNOUNCEMENTS.test(session.name)
+  session.kind === 'welcome' || session.kind === 'offering' || saysAnnouncements(session.name)
 
 /**
  * The presentation a part is spoken from: the one it is linked to, or one in
@@ -94,7 +95,7 @@ export const spokenFrom = (session: Session, playlists: Lists, item: ItemOf, up:
   if (now) return now
   if (segmentSings(session.kind)) return null
   const giving = announces(session)
-  const suited = all.filter((it) => ANNOUNCEMENTS.test(it.name) === giving && (giving || wordCount(it) >= TALK_WORDS))
+  const suited = all.filter((it) => saysAnnouncements(it.name) === giving && (giving || wordsOn(it) >= TALK_WORDS))
   if (suited.length === 1) return suited[0]!
   return giving && all.length === 1 ? all[0]! : null
 }

@@ -14,6 +14,7 @@
  * drew all of them again. The list now draws the first rows and more as it is
  * scrolled, and a row draws again only when its own highlight changes.
  */
+import { appLanguage, tr, trn } from '@shared/i18n'
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { pointerMoved } from '@/lib/pointer'
@@ -75,7 +76,7 @@ export const SearchSelect: React.FC<{
   disabled?: boolean
   size?: 'sm' | 'md'
   className?: string
-}> = ({ value, options, onChange, 'aria-label': label, placeholder = 'Choose', none, disabled, size = 'md', className }) => {
+}> = ({ value, options, onChange, 'aria-label': label, placeholder = tr('Choose'), none, disabled, size = 'md', className }) => {
   const [open, setOpen] = useState(false)
   const [query, setQuery] = useState('')
   const [active, setActive] = useState(0)
@@ -231,8 +232,8 @@ export const SearchSelect: React.FC<{
             <input
               autoFocus
               className={p.search}
-              placeholder="Search"
-              aria-label={`Search ${label.toLowerCase()}`}
+              placeholder={tr('Search')}
+              aria-label={tr('Search {label}', { label: appLanguage() === 'en' ? label.toLowerCase() : label })}
               value={query}
               onChange={(e) => {
                 // A new search starts on its first match, from the top of the list.
@@ -252,7 +253,7 @@ export const SearchSelect: React.FC<{
                 if (more > 0 && el.scrollTop + el.clientHeight > el.scrollHeight - 240) showMore()
               }}
             >
-              {shown.length === 0 && <div className={p.empty}>No matches</div>}
+              {shown.length === 0 && <div className={p.empty}>{tr('No matches')}</div>}
               {shown.slice(0, drawn).map((o, i) => (
                 <OptionRow
                   key={`${o.value}-${i}`}
@@ -273,7 +274,7 @@ export const SearchSelect: React.FC<{
                   onMouseDown={(e) => e.preventDefault()}
                   onClick={showMore}
                 >
-                  Show {Math.min(more, LIST_STEP)} more
+                  {trn(Math.min(more, LIST_STEP), 'Show {n} more', 'Show {n} more')}
                 </button>
               )}
             </div>

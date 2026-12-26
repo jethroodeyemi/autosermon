@@ -12,6 +12,8 @@
  * used to tighten the wording, and when it is not the recap is still built:
  * a church offline on a Sunday morning gets the deck anyway.
  */
+import { tr } from '../../../shared/i18n'
+import { shownRef } from '../../../shared/book-name'
 import type { AiNote, Detection, Slide, TranscriptSession } from '../../../shared/types'
 import { textSlide } from '../../../shared/defaults'
 
@@ -58,7 +60,8 @@ const verseSlides = (detections: Detection[]): Slide[] => {
     seen.add(hit.ref)
     const body = clean(hit.verses.map((v) => v.text).join(' '))
     if (!body) continue
-    out.push(textSlide(`${body}\n\n— ${hit.ref}`, { title: hit.ref }))
+    const ref = shownRef(hit.ref, hit.verses)
+    out.push(textSlide(`${body}\n\n— ${ref}`, { title: ref }))
     if (out.length >= MAX_VERSES) break
   }
   return out
@@ -76,7 +79,7 @@ export interface RecapDeps {
  * caller can say so rather than presenting a deck of blank slides.
  */
 export async function recapSlides(session: TranscriptSession, deps: RecapDeps): Promise<Slide[]> {
-  const title = clean(session.title) || 'Sermon recap'
+  const title = clean(session.title) || tr('Sermon recap')
   let points = pointLines(session.notes)
 
   /*
@@ -97,10 +100,10 @@ export async function recapSlides(session: TranscriptSession, deps: RecapDeps): 
   const verses = verseSlides(session.detections)
   if (points.length === 0 && verses.length === 0) return []
 
-  const slides: Slide[] = [textSlide(title, { title: 'Recap' })]
+  const slides: Slide[] = [textSlide(title, { title: tr('Recap') })]
   if (points.length) {
     slides.push(
-      textSlide(points.map((p) => `• ${p}`).join('\n'), { title: 'Points' })
+      textSlide(points.map((p) => `• ${p}`).join('\n'), { title: tr('Points') })
     )
   }
   slides.push(...verses)

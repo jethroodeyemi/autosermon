@@ -46,4 +46,12 @@ describe('a verse number its chapter leaves no room to grow', () => {
     // Matthew 17 has 27: "twenty" may be twenty one.
     expect(raisedWhen(['Matthew seventeen verse twenty'])).toEqual([{ ref: 'Matthew 17:20', at: 700 }])
   })
+
+  it('and so does the chapter, said after its verse', () => {
+    // Psalm 20 has a verse 7, and "twenty" may be twenty three.
+    expect(raisedWhen(['verse six of Psalm twenty', 'verse six of Psalm twenty three'])).toEqual([{ ref: 'Psalms 23:6', at: 500 }])
+    expect(raisedWhen(['verse six of Psalm twenty'])).toEqual([{ ref: 'Psalms 20:6', at: 700 }])
+    // John has 21 chapters: no chapter 30, and three is no front of thirteen as heard.
+    expect(raisedWhen(['verse sixteen of John chapter three'])).toEqual([{ ref: 'John 3:16', at: 0 }])
+  })
 })

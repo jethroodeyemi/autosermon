@@ -12,6 +12,8 @@
  * open. Now the playlists sit above the folder being browsed, so an item is
  * dropped straight onto the playlist it belongs in.
  */
+import { tr, trn, trx } from '@shared/i18n'
+import { shownName } from '@/lib/shownName'
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { Folder, Id, Playlist, PlaylistFolder, PlaylistSeparator, ServiceItem } from '@shared/types'
 import { useStore, type LeftTab } from '@/store'
@@ -43,9 +45,9 @@ import { WindowedList, type WindowedListHandle } from './WindowedList'
 import s from './service.module.css'
 
 /** The key that deletes the rows picked in the list: ⌫ on a Mac (see onListKey). */
-const PICKED_DELETE_KEY = isMac ? keyLabel('Backspace') : 'Delete'
+const pickedDeleteKey = (): string => keyLabel(isMac ? 'Backspace' : 'Delete')
 /** And the one row selected when none are picked, where a Mac's ⌫ alone is the previous slide. */
-const ROW_DELETE_KEY = isMac ? keyLabel('Mod+Backspace') : 'Delete'
+const rowDeleteKey = (): string => keyLabel(isMac ? 'Mod+Backspace' : 'Delete')
 const ITEM_DRAG = 'application/x-autosermon-playlist-item'
 const LIB_DRAG = 'application/x-autosermon-library-item'
 /** A playlist or playlist folder being moved in the Playlists list. */
@@ -62,8 +64,8 @@ const readClosed = (): Set<Id> => {
 }
 
 const TABS: Array<{ id: LeftTab; label: string }> = [
-  { id: 'library', label: 'Library' },
-  { id: 'notes', label: 'AI notes' }
+  { id: 'library', get label() { return tr('Library') } },
+  { id: 'notes', get label() { return tr('AI notes') } }
 ]
 
 type PromptKind =
@@ -81,25 +83,25 @@ interface PromptState {
   value: string
 }
 const PROMPT_TITLES: Record<PromptKind, string> = {
-  newPlaylist: 'New playlist',
-  renamePlaylist: 'Rename playlist',
-  newFolder: 'New folder',
-  renameFolder: 'Rename folder',
-  newSeparator: 'New section heading',
-  renameSeparator: 'Rename section heading',
-  newPlaylistFolder: 'New playlist folder',
-  renamePlaylistFolder: 'Rename playlist folder'
+  get newPlaylist() { return tr('New playlist') },
+  get renamePlaylist() { return tr('Rename playlist') },
+  get newFolder() { return tr('New folder') },
+  get renameFolder() { return tr('Rename folder') },
+  get newSeparator() { return tr('New section heading') },
+  get renameSeparator() { return tr('Rename section heading') },
+  get newPlaylistFolder() { return tr('New playlist folder') },
+  get renamePlaylistFolder() { return tr('Rename playlist folder') }
 }
 
 const PROMPT_LABELS: Record<PromptKind, string> = {
-  newPlaylist: 'Playlist name',
-  renamePlaylist: 'Playlist name',
-  newFolder: 'Folder name',
-  renameFolder: 'Folder name',
-  newSeparator: 'Heading',
-  renameSeparator: 'Heading',
-  newPlaylistFolder: 'Folder name',
-  renamePlaylistFolder: 'Folder name'
+  get newPlaylist() { return tr('Playlist name') },
+  get renamePlaylist() { return tr('Playlist name') },
+  get newFolder() { return tr('Folder name') },
+  get renameFolder() { return tr('Folder name') },
+  get newSeparator() { return tr('Heading') },
+  get renameSeparator() { return tr('Heading') },
+  get newPlaylistFolder() { return tr('Folder name') },
+  get renamePlaylistFolder() { return tr('Folder name') }
 }
 
 interface ConfirmState {
@@ -711,7 +713,7 @@ const LibrarySidebarView: React.FC<LibrarySidebarProps> = ({ onAddContent, itemM
   }
   const saveOrder = (edit: OrderEdit): void => {
     void persistOrder(edit).catch((err: unknown) =>
-      push('error', `Could not save that order. ${err instanceof Error ? err.message : ''}`.trim())
+      push('error', tr('Could not save that order. {reason}', { reason: err instanceof Error ? err.message : '' }).trim())
     )
   }
 
@@ -745,9 +747,9 @@ const LibrarySidebarView: React.FC<LibrarySidebarProps> = ({ onAddContent, itemM
       const itemIds = target.itemIds.filter((x) => x !== itemId)
       itemIds.push(itemId)
       void savePlaylist({ ...target, itemIds, updatedAt: Date.now() })
-        .then(() => push('success', `Added to “${target.name}”.`))
+        .then(() => push('success', tr('Added to “{name}”.', { name: target.name })))
         .catch((err: unknown) =>
-          push('error', `Could not add to “${target.name}”. ${err instanceof Error ? err.message : ''}`.trim())
+          push('error', tr('Could not add to “{name}”. {reason}', { name: target.name, reason: err instanceof Error ? err.message : '' }).trim())
         )
 
       /*
@@ -771,12 +773,12 @@ const LibrarySidebarView: React.FC<LibrarySidebarProps> = ({ onAddContent, itemM
   const addItemsTo = (target: Playlist, ids: Id[]): void => {
     const fresh = ids.filter((id) => !target.itemIds.includes(id))
     if (fresh.length === 0) {
-      push('info', `Already in “${target.name}”.`)
+      push('info', tr('Already in “{name}”.', { name: target.name }))
       return
     }
     void savePlaylist({ ...target, itemIds: [...target.itemIds, ...fresh], updatedAt: Date.now() })
-      .then(() => push('success', fresh.length === 1 ? `Added to “${target.name}”.` : `Added ${fresh.length} presentations to “${target.name}”.`))
-      .catch((err: unknown) => push('error', `Could not add to “${target.name}”. ${err instanceof Error ? err.message : ''}`.trim()))
+      .then(() => push('success', fresh.length === 1 ? tr('Added to “{name}”.', { name: target.name }) : trn(fresh.length, 'Added {n} presentation to “{name}”.', 'Added {n} presentations to “{name}”.', { name: target.name })))
+      .catch((err: unknown) => push('error', tr('Could not add to “{name}”. {reason}', { name: target.name, reason: err instanceof Error ? err.message : '' }).trim()))
   }
 
   /** Files items in another library folder. */
@@ -785,31 +787,31 @@ const LibrarySidebarView: React.FC<LibrarySidebarProps> = ({ onAddContent, itemM
     if (moving.length === 0) return
     // Saved together, so the list draws once for the lot (itemEdits.ts).
     void updateItemsWith(moving, (it) => (it.folderId === folder.id ? it : { ...it, folderId: folder.id }))
-      .then(() => push('success', moving.length === 1 ? `Moved to “${folder.name}”.` : `Moved ${moving.length} presentations to “${folder.name}”.`))
-      .catch((err: unknown) => push('error', `Could not move them. ${err instanceof Error ? err.message : ''}`.trim()))
+      .then(() => push('success', moving.length === 1 ? tr('Moved to “{name}”.', { name: shownName(folder.name) }) : trn(moving.length, 'Moved {n} presentation to “{name}”.', 'Moved {n} presentations to “{name}”.', { name: shownName(folder.name) })))
+      .catch((err: unknown) => push('error', tr('Could not move them. {reason}', { reason: err instanceof Error ? err.message : '' }).trim()))
     setPicked(new Set())
   }
 
   /** "Add to playlist" and "Move to folder" for one row or several. */
   const addToPlaylistMenu = (ids: Id[]): MenuItemSpec => ({
-    label: 'Add to playlist',
+    label: tr('Add to playlist'),
     items: playlists.length
       ? playlists.map((p) => {
           const all = ids.every((id) => p.itemIds.includes(id))
           return { label: p.name, checked: all, disabled: all, onSelect: () => (ids.length === 1 ? addItemTo(p, ids[0]) : addItemsTo(p, ids)) }
         })
-      : [{ label: 'No playlists yet', disabled: true }]
+      : [{ label: tr('No playlists yet'), disabled: true }]
   })
   const moveToFolderMenu = (ids: Id[]): MenuItemSpec => {
     const homes = new Set(ids.map((id) => itemById.get(id)?.folderId ?? null))
     return {
-      label: 'Move to folder',
+      label: tr('Move to folder'),
       items: folders.length
         ? folderRows.map((row) => {
             const here = homes.size === 1 && homes.has(row.folder.id)
             return { label: indentedName(row), checked: here, disabled: here, onSelect: () => moveItemsTo(row.folder, ids) }
           })
-        : [{ label: 'No folders yet', disabled: true }]
+        : [{ label: tr('No folders yet'), disabled: true }]
     }
   }
 
@@ -819,7 +821,7 @@ const LibrarySidebarView: React.FC<LibrarySidebarProps> = ({ onAddContent, itemM
         // Main names the file and its size when it is written.
         await window.autosermon['doc:export']('service', [p.id])
       } catch (err) {
-        push('error', `Export failed. ${err instanceof Error ? err.message : ''}`.trim())
+        push('error', tr('Export failed. {reason}', { reason: err instanceof Error ? err.message : '' }).trim())
       }
     },
     [push]
@@ -830,9 +832,9 @@ const LibrarySidebarView: React.FC<LibrarySidebarProps> = ({ onAddContent, itemM
     async (name: string, make: () => Promise<unknown>): Promise<void> => {
       try {
         await make()
-        push('success', `Duplicated “${name}”.`)
+        push('success', tr('Duplicated “{name}”.', { name }))
       } catch (err) {
-        push('error', `Could not duplicate “${name}”. ${err instanceof Error ? err.message : ''}`.trim())
+        push('error', tr('Could not duplicate “{name}”. {reason}', { name, reason: err instanceof Error ? err.message : '' }).trim())
       }
     },
     [push]
@@ -859,9 +861,9 @@ const LibrarySidebarView: React.FC<LibrarySidebarProps> = ({ onAddContent, itemM
 
   /** "Move to" for a playlist or folder: the top of the list and every folder it can go in. */
   const moveToMenu = (node: PlaylistNode, current: Id | null): MenuItemSpec => ({
-    label: 'Move to',
+    label: tr('Move to'),
     items: [
-      { label: 'Playlists', checked: current === null, disabled: current === null, onSelect: () => moveTo(node, null) },
+      { label: tr('Playlists'), checked: current === null, disabled: current === null, onSelect: () => moveTo(node, null) },
       ...playlistFolders
         .filter((f) => placesAfterDrop(playlists, playlistFolders, node, { kind: 'folder', id: f.id }, 'into') !== null)
         .map((f) => ({ label: f.name, checked: current === f.id, disabled: current === f.id, onSelect: () => moveTo(node, f.id) }))
@@ -869,30 +871,30 @@ const LibrarySidebarView: React.FC<LibrarySidebarProps> = ({ onAddContent, itemM
   })
 
   const playlistFolderMenu = (f: PlaylistFolder): MenuItemSpec[] => [
-    { label: 'New playlist', onSelect: () => setPrompt({ kind: 'newPlaylist', id: f.id, value: '' }) },
-    { label: 'New playlist folder', onSelect: () => setPrompt({ kind: 'newPlaylistFolder', id: f.id, value: '' }) },
-    { label: 'Rename', onSelect: () => setPrompt({ kind: 'renamePlaylistFolder', id: f.id, value: f.name }) },
-    { label: 'Duplicate', onSelect: () => void duplicate(f.name, () => duplicatePlaylistFolder(f.id)) },
+    { label: tr('New playlist'), onSelect: () => setPrompt({ kind: 'newPlaylist', id: f.id, value: '' }) },
+    { label: tr('New playlist folder'), onSelect: () => setPrompt({ kind: 'newPlaylistFolder', id: f.id, value: '' }) },
+    { label: tr('Rename'), onSelect: () => setPrompt({ kind: 'renamePlaylistFolder', id: f.id, value: f.name }) },
+    { label: tr('Duplicate'), onSelect: () => void duplicate(f.name, () => duplicatePlaylistFolder(f.id)) },
     moveToMenu({ kind: 'folder', id: f.id }, f.parentId),
     { sep: true },
-    { label: 'Delete', danger: true, onSelect: () => setConfirm({ kind: 'playlistFolder', id: f.id, name: f.name }) }
+    { label: tr('Delete'), danger: true, onSelect: () => setConfirm({ kind: 'playlistFolder', id: f.id, name: f.name }) }
   ]
 
   const playlistMenu = useCallback(
     (p: Playlist | null): MenuItemSpec[] => [
-      { label: 'New playlist', onSelect: () => setPrompt({ kind: 'newPlaylist', value: '' }) },
-      { label: 'New playlist folder', onSelect: () => setPrompt({ kind: 'newPlaylistFolder', value: '' }) },
+      { label: tr('New playlist'), onSelect: () => setPrompt({ kind: 'newPlaylist', value: '' }) },
+      { label: tr('New playlist folder'), onSelect: () => setPrompt({ kind: 'newPlaylistFolder', value: '' }) },
       {
-        label: 'Rename',
+        label: tr('Rename'),
         disabled: !p,
         onSelect: () => p && setPrompt({ kind: 'renamePlaylist', id: p.id, value: p.name })
       },
-      { label: 'Duplicate', disabled: !p, onSelect: () => p && duplicatePlaylist(p) },
-      { label: 'Export playlist', disabled: !p, onSelect: () => p && void exportPlaylist(p) },
+      { label: tr('Duplicate'), disabled: !p, onSelect: () => p && duplicatePlaylist(p) },
+      { label: tr('Export playlist'), disabled: !p, onSelect: () => p && void exportPlaylist(p) },
       ...(p && playlistFolders.length ? [moveToMenu({ kind: 'playlist', id: p.id }, p.folderId ?? null)] : []),
       { sep: true },
       {
-        label: 'Delete',
+        label: tr('Delete'),
         danger: true,
         disabled: !p,
         onSelect: () => p && setConfirm({ kind: 'playlist', id: p.id, name: p.name })
@@ -924,7 +926,7 @@ const LibrarySidebarView: React.FC<LibrarySidebarProps> = ({ onAddContent, itemM
         separators: (playlist.separators ?? []).filter((sep) => sep.id !== id)
       })
     } catch (err) {
-      push('error', `Could not remove that heading. ${err instanceof Error ? err.message : ''}`.trim())
+      push('error', tr('Could not remove that heading. {reason}', { reason: err instanceof Error ? err.message : '' }).trim())
     }
   }
 
@@ -935,12 +937,12 @@ const LibrarySidebarView: React.FC<LibrarySidebarProps> = ({ onAddContent, itemM
 
   const folderMenu = useCallback(
     (f: Folder): MenuItemSpec[] => [
-      { label: 'Open', onSelect: () => setLibraryView({ kind: 'folder', id: f.id }) },
-      { label: 'Rename', onSelect: () => setPrompt({ kind: 'renameFolder', id: f.id, value: f.name }) },
-      { label: 'Duplicate', onSelect: () => void duplicate(f.name, () => duplicateFolder(f.id)) },
-      { label: 'New folder inside', onSelect: () => setPrompt({ kind: 'newFolder', id: f.id, value: '' }) },
+      { label: trx('verb', 'Open'), onSelect: () => setLibraryView({ kind: 'folder', id: f.id }) },
+      { label: tr('Rename'), onSelect: () => setPrompt({ kind: 'renameFolder', id: f.id, value: f.name }) },
+      { label: tr('Duplicate'), onSelect: () => void duplicate(f.name, () => duplicateFolder(f.id)) },
+      { label: tr('New folder inside'), onSelect: () => setPrompt({ kind: 'newFolder', id: f.id, value: '' }) },
       { sep: true },
-      { label: 'Delete', danger: true, onSelect: () => setConfirm({ kind: 'folder', id: f.id, name: f.name }) }
+      { label: tr('Delete'), danger: true, onSelect: () => setConfirm({ kind: 'folder', id: f.id, name: f.name }) }
     ],
     [duplicate, duplicateFolder, setLibraryView]
   )
@@ -955,17 +957,17 @@ const LibrarySidebarView: React.FC<LibrarySidebarProps> = ({ onAddContent, itemM
    * for when they want to ADD something was the one gesture that did nothing.
    */
   const topMenu = (): MenuItemSpec[] => [
-    { label: 'New folder', onSelect: () => setPrompt({ kind: 'newFolder', value: '' }) },
-    { label: 'New playlist', onSelect: () => setPrompt({ kind: 'newPlaylist', value: '' }) },
-    { label: 'New playlist folder', onSelect: () => setPrompt({ kind: 'newPlaylistFolder', value: '' }) },
+    { label: tr('New folder'), onSelect: () => setPrompt({ kind: 'newFolder', value: '' }) },
+    { label: tr('New playlist'), onSelect: () => setPrompt({ kind: 'newPlaylist', value: '' }) },
+    { label: tr('New playlist folder'), onSelect: () => setPrompt({ kind: 'newPlaylistFolder', value: '' }) },
     { sep: true },
-    { label: 'Add content', items: addContentItems() }
+    { label: tr('Add content'), items: addContentItems() }
   ]
 
   const bottomMenu = (): MenuItemSpec[] => [
-    { label: 'Add content', items: addContentItems() },
+    { label: tr('Add content'), items: addContentItems() },
     ...(shown.kind === 'playlist'
-      ? [{ label: 'Section heading…', onSelect: () => setPrompt({ kind: 'newSeparator', value: '' }) }]
+      ? [{ label: tr('Section heading…'), onSelect: () => setPrompt({ kind: 'newSeparator', value: '' }) }]
       : [])
   ]
 
@@ -992,7 +994,7 @@ const LibrarySidebarView: React.FC<LibrarySidebarProps> = ({ onAddContent, itemM
           }
           // From File ▸ New playlist the sidebar may be on AI notes; show what was made.
           showPlaylist()
-          push('success', `Created “${value}”.`)
+          push('success', tr('Created “{name}”.', { name: value }))
         } else if (prompt.kind === 'newPlaylistFolder') {
           const parentId = prompt.id ?? null
           const position = nextPosition(playlists, playlistFolders, parentId)
@@ -1036,7 +1038,7 @@ const LibrarySidebarView: React.FC<LibrarySidebarProps> = ({ onAddContent, itemM
           }
         }
       } catch (err) {
-        push('error', `Could not save. ${err instanceof Error ? err.message : ''}`.trim())
+        push('error', tr('Could not save. {reason}', { reason: err instanceof Error ? err.message : '' }).trim())
       }
     },
     [createPlaylist, folders, playlist, playlists, playlistFolders, prompt, push, refreshLibrary, savePlaylist, savePlaylistFolder, showPlaylist]
@@ -1055,16 +1057,19 @@ const LibrarySidebarView: React.FC<LibrarySidebarProps> = ({ onAddContent, itemM
       }
     }
     const held = items.filter((i) => i.folderId && inside.has(i.folderId)).length
-    if (held === 0 && inside.size === 1) return `Delete “${name}”?`
-    const what = held ? `its ${held} presentation${held === 1 ? '' : 's'}` : 'the folders in it'
-    return `Delete “${name}” and ${what}?`
+    if (held === 0 && inside.size === 1) return tr('Delete “{name}”?', { name })
+    return held
+      ? trn(held, 'Delete “{name}” and its {n} presentation?', 'Delete “{name}” and its {n} presentations?', { name })
+      : tr('Delete “{name}” and the folders in it?', { name })
   }
 
   /** What deleting a playlist folder takes: the folders and playlists in it, the playlists to Recovery. */
   const playlistFolderDeleteTitle = (id: Id, name: string): string => {
     const count = playlistRows.find((r) => r.kind === 'folder' && r.folder.id === id)
     const held = count?.kind === 'folder' ? count.count : 0
-    return held ? `Delete “${name}” and its ${held} playlist${held === 1 ? '' : 's'}?` : `Delete “${name}”?`
+    return held
+      ? trn(held, 'Delete “{name}” and its {n} playlist?', 'Delete “{name}” and its {n} playlists?', { name })
+      : tr('Delete “{name}”?', { name })
   }
 
   const runConfirm = useCallback(async (): Promise<void> => {
@@ -1072,20 +1077,20 @@ const LibrarySidebarView: React.FC<LibrarySidebarProps> = ({ onAddContent, itemM
     try {
       if (confirm.kind === 'playlist') {
         await deletePlaylist(confirm.id)
-        push('success', `Deleted “${confirm.name}”.`)
+        push('success', tr('Deleted “{name}”.', { name: confirm.name }))
       } else if (confirm.kind === 'playlistFolder') {
         await deletePlaylistFolder(confirm.id)
-        push('success', `Deleted “${confirm.name}”.`)
+        push('success', tr('Deleted “{name}”.', { name: confirm.name }))
       } else {
         await window.autosermon['library:deleteFolder'](confirm.id)
         const view = useStore.getState().libraryView
         if (view.kind === 'folder' && view.id === confirm.id) setLibraryView({ kind: 'none' })
         // No item ids: only the library's order is read, so the items it took drop out and the rest are kept.
         await refreshLibrary(['folders', 'items', 'playlists', 'trash'], [])
-        push('success', `Deleted folder “${confirm.name}”.`)
+        push('success', tr('Deleted folder “{name}”.', { name: confirm.name }))
       }
     } catch (err) {
-      push('error', `Delete failed. ${err instanceof Error ? err.message : ''}`.trim())
+      push('error', tr('Delete failed. {reason}', { reason: err instanceof Error ? err.message : '' }).trim())
     }
   }, [confirm, deletePlaylist, deletePlaylistFolder, push, refreshLibrary, setLibraryView])
 
@@ -1202,7 +1207,7 @@ const LibrarySidebarView: React.FC<LibrarySidebarProps> = ({ onAddContent, itemM
       // Rows come out by entry; the songs they are, each once, are what the rest act on.
       const ids = idsOf(group)
       openAt(e, [
-        { label: `Remove ${group.length} from playlist`, right: PICKED_DELETE_KEY, onSelect: () => removeEntriesAt(group.map((r) => r.at)) },
+        { label: trn(group.length, 'Remove {n} from playlist', 'Remove {n} from playlist'), right: pickedDeleteKey(), onSelect: () => removeEntriesAt(group.map((r) => r.at)) },
         { sep: true },
         addToPlaylistMenu(ids),
         moveToFolderMenu(ids),
@@ -1215,7 +1220,7 @@ const LibrarySidebarView: React.FC<LibrarySidebarProps> = ({ onAddContent, itemM
     }
     openAt(e, [
       // Removes the reference; the item stays in the library, and any other copy of it in this order stays.
-      { label: 'Remove from playlist', right: ROW_DELETE_KEY, onSelect: () => removeEntriesAt([at]) },
+      { label: tr('Remove from playlist'), right: rowDeleteKey(), onSelect: () => removeEntriesAt([at]) },
       moveToFolderMenu([id]),
       { sep: true },
       /*
@@ -1234,8 +1239,8 @@ const LibrarySidebarView: React.FC<LibrarySidebarProps> = ({ onAddContent, itemM
     e.preventDefault()
     if (!sep) return
     openAt(e, [
-      { label: 'Rename heading…', onSelect: () => setPrompt({ kind: 'renameSeparator', id: sep.id, value: sep.name }) },
-      { label: 'Remove heading', onSelect: () => void removeSeparator(sep.id) }
+      { label: tr('Rename heading…'), onSelect: () => setPrompt({ kind: 'renameSeparator', id: sep.id, value: sep.name }) },
+      { label: tr('Remove heading'), onSelect: () => void removeSeparator(sep.id) }
     ])
   })
 
@@ -1387,7 +1392,7 @@ const LibrarySidebarView: React.FC<LibrarySidebarProps> = ({ onAddContent, itemM
       if (ids.length === 0) return
       if (ids.length > 1) return addItemsTo(p, ids)
       // Not moved to the end: the operator put it where it is.
-      if (p.itemIds.includes(ids[0])) push('info', `Already in “${p.name}”.`)
+      if (p.itemIds.includes(ids[0])) push('info', tr('Already in “{name}”.', { name: p.name }))
       else addItemTo(p, ids[0])
     }
   })
@@ -1493,7 +1498,7 @@ const LibrarySidebarView: React.FC<LibrarySidebarProps> = ({ onAddContent, itemM
   /* ------------------------------------------------------------ render */
 
   const listTitle =
-    shown.kind === 'playlist' ? shown.playlist.name : shown.kind === 'folder' ? shown.folder.name : ''
+    shown.kind === 'playlist' ? shown.playlist.name : shown.kind === 'folder' ? shownName(shown.folder.name) : ''
   const listCount = listRows.length
 
   const renderOrderRow = (i: number): React.ReactNode => {
@@ -1562,10 +1567,10 @@ const LibrarySidebarView: React.FC<LibrarySidebarProps> = ({ onAddContent, itemM
       return (
         <div className={s.dashed} style={{ padding: 16, gap: 8 }}>
           <p className={s.dashedText} style={{ fontSize: 12 }}>
-            This playlist is empty
+            {tr('This playlist is empty')}
           </p>
           <Button size="xs" onClick={onAddContent}>
-            + Add content
+            {tr('+ Add content')}
           </Button>
         </div>
       )
@@ -1573,17 +1578,17 @@ const LibrarySidebarView: React.FC<LibrarySidebarProps> = ({ onAddContent, itemM
     if (shown.kind === 'none' && items.length > 0) {
       return (
         <p className={s.dashedText} data-library-pick style={{ fontSize: 12, padding: 16, margin: 0 }}>
-          Select a folder or playlist
+          {tr('Select a folder or playlist')}
         </p>
       )
     }
     return (
       <div className={s.dashed} style={{ padding: 16, gap: 8 }}>
         <p className={s.dashedText} style={{ fontSize: 12 }}>
-          {items.length === 0 ? 'Your library is empty' : 'This folder is empty'}
+          {items.length === 0 ? tr('Your library is empty') : tr('This folder is empty')}
         </p>
         <Button size="xs" onClick={onAddContent}>
-          + Add content
+          {tr('+ Add content')}
         </Button>
       </div>
     )
@@ -1621,12 +1626,12 @@ const LibrarySidebarView: React.FC<LibrarySidebarProps> = ({ onAddContent, itemM
             {...playlistEndProps}
           >
             <div className={s.sectionHead} style={{ paddingBottom: 0 }}>
-              <span className="label">Folders</span>
+              <span className="label">{tr('Folders')}</span>
               <button
                 type="button"
                 className={s.plusBtn}
-                title="New folder"
-                aria-label="New folder"
+                title={tr('New folder')}
+                aria-label={tr('New folder')}
                 onClick={() => setPrompt({ kind: 'newFolder', value: '' })}
               >
                 +
@@ -1634,7 +1639,7 @@ const LibrarySidebarView: React.FC<LibrarySidebarProps> = ({ onAddContent, itemM
             </div>
 
             {folders.length === 0 ? (
-              <p className={s.subtleNote}>No folders yet</p>
+              <p className={s.subtleNote}>{tr('No folders yet')}</p>
             ) : (
               <div className={s.rowList}>
                 {/* Each folder under its parent, indented a step per level. */}
@@ -1672,12 +1677,12 @@ const LibrarySidebarView: React.FC<LibrarySidebarProps> = ({ onAddContent, itemM
                       <button
                         type="button"
                         className={s.folderName}
-                        title={on ? 'Close' : `Show ${f.name}`}
+                        title={on ? tr('Close') : tr('Show {name}', { name: shownName(f.name) })}
                         aria-pressed={on}
                         onClick={() => chooseFolder(f)}
                       >
                         <Chevron open={on} />
-                        <span className={s.rowName}>{f.name}</span>
+                        <span className={s.rowName}>{shownName(f.name)}</span>
                       </button>
                       {/*
                         No delete button on the row.
@@ -1695,16 +1700,16 @@ const LibrarySidebarView: React.FC<LibrarySidebarProps> = ({ onAddContent, itemM
             )}
 
             <div className={s.sectionHead} style={{ paddingTop: 12, paddingBottom: 0 }}>
-              <span className="label">Playlists</span>
+              <span className="label">{tr('Playlists')}</span>
               <button
                 type="button"
                 className={s.plusBtn}
-                title="New playlist or folder"
-                aria-label="New playlist or folder"
+                title={tr('New playlist or folder')}
+                aria-label={tr('New playlist or folder')}
                 onClick={(e) =>
                   openAt(e, [
-                    { label: 'New playlist', onSelect: () => setPrompt({ kind: 'newPlaylist', value: '' }) },
-                    { label: 'New playlist folder', onSelect: () => setPrompt({ kind: 'newPlaylistFolder', value: '' }) }
+                    { label: tr('New playlist'), onSelect: () => setPrompt({ kind: 'newPlaylist', value: '' }) },
+                    { label: tr('New playlist folder'), onSelect: () => setPrompt({ kind: 'newPlaylistFolder', value: '' }) }
                   ])
                 }
               >
@@ -1713,7 +1718,7 @@ const LibrarySidebarView: React.FC<LibrarySidebarProps> = ({ onAddContent, itemM
             </div>
 
             {playlistRows.length === 0 ? (
-              <p className={s.subtleNote}>No playlists yet</p>
+              <p className={s.subtleNote}>{tr('No playlists yet')}</p>
             ) : (
               <div ref={playlistListRef} className={s.rowList} data-playlist-list {...playlistEndProps}>
                 {playlistRows.map((row) => {
@@ -1724,7 +1729,7 @@ const LibrarySidebarView: React.FC<LibrarySidebarProps> = ({ onAddContent, itemM
                       <div
                         key={`folder:${f.id}`}
                         className={cx(s.folderRow, dropMark(node), plDrag?.id === f.id && s.dragging)}
-                        title={f.name}
+                        title={shownName(f.name)}
                         data-playlist-folder-row={f.id}
                         data-folder-depth={row.depth}
                         style={{ marginLeft: row.depth * 16 }}
@@ -1739,12 +1744,12 @@ const LibrarySidebarView: React.FC<LibrarySidebarProps> = ({ onAddContent, itemM
                           draggable
                           className={s.folderName}
                           aria-expanded={row.open}
-                          title={row.open ? `Close ${f.name}` : `Open ${f.name}`}
+                          title={row.open ? tr('Close {name}', { name: shownName(f.name) }) : tr('Open {name}', { name: shownName(f.name) })}
                           onClick={() => toggleFolder(f.id)}
                         >
                           <Chevron open={row.open} />
                           <FolderIcon size={13} color="var(--fg-subtle)" />
-                          <span className={s.rowName}>{f.name}</span>
+                          <span className={s.rowName}>{shownName(f.name)}</span>
                         </button>
                         <span className={s.rowCount}>{row.count}</span>
                       </div>
@@ -1795,13 +1800,13 @@ const LibrarySidebarView: React.FC<LibrarySidebarProps> = ({ onAddContent, itemM
           <div
             role="separator"
             aria-orientation="horizontal"
-            aria-label="Resize library lists"
+            aria-label={tr('Resize library lists')}
             aria-valuemin={Math.round(clampSplit(0, splitTotal) * 100)}
             aria-valuemax={Math.round(clampSplit(1, splitTotal) * 100)}
             aria-valuenow={Math.round(shownSplit * 100)}
             tabIndex={0}
             className={cx(s.splitHandle, splitting && s.splitHandleActive)}
-            title="Drag to resize · double-click to reset"
+            title={tr('Drag to resize · double-click to reset')}
             data-library-split
             onPointerDown={onSplitPointerDown}
             onDoubleClick={resetSplit}
@@ -1823,8 +1828,8 @@ const LibrarySidebarView: React.FC<LibrarySidebarProps> = ({ onAddContent, itemM
               <button
                 type="button"
                 className={s.plusBtn}
-                title="Add content"
-                aria-label="Add content"
+                title={tr('Add content')}
+                aria-label={tr('Add content')}
                 onClick={(e) => {
                   /*
                    * A heading is only offered where one can go. Outside a
@@ -1838,7 +1843,7 @@ const LibrarySidebarView: React.FC<LibrarySidebarProps> = ({ onAddContent, itemM
                     ...addContentItems(),
                     { sep: true },
                     {
-                      label: 'Section heading…',
+                      label: tr('Section heading…'),
                       onSelect: () => setPrompt({ kind: 'newSeparator', value: '' })
                     }
                   ])
@@ -1858,7 +1863,7 @@ const LibrarySidebarView: React.FC<LibrarySidebarProps> = ({ onAddContent, itemM
                 className={cx(s.rowList, s.paneScroll)}
                 spacerClassName={s.listSpacer}
                 role="listbox"
-                aria-label="Running order"
+                aria-label={tr('Running order')}
                 aria-multiselectable
                 count={rows.length}
                 pitch={orderPitch}
@@ -1880,7 +1885,7 @@ const LibrarySidebarView: React.FC<LibrarySidebarProps> = ({ onAddContent, itemM
                 className={cx(s.rowList, s.paneScroll)}
                 spacerClassName={s.listSpacer}
                 role="listbox"
-                aria-label="Presentations in this folder"
+                aria-label={tr('Presentations in this folder')}
                 aria-multiselectable
                 count={folderItems.length}
                 rowKey={(i) => folderItems[i]?.id ?? ''}
@@ -1903,12 +1908,12 @@ const LibrarySidebarView: React.FC<LibrarySidebarProps> = ({ onAddContent, itemM
         defaultValue={prompt?.value ?? ''}
         placeholder={
           prompt?.kind === 'newPlaylist'
-            ? 'Sunday morning'
+            ? tr('Sunday morning')
             : prompt?.kind === 'newSeparator'
-              ? 'Praise & Worship'
+              ? tr('Praise & Worship')
               : undefined
         }
-        confirmLabel={prompt?.kind.startsWith('new') ? 'Create' : 'Rename'}
+        confirmLabel={prompt?.kind.startsWith('new') ? tr('Create') : tr('Rename')}
         onSubmit={(v) => void submitPrompt(v)}
         onClose={() => setPrompt(null)}
       />
@@ -1918,14 +1923,14 @@ const LibrarySidebarView: React.FC<LibrarySidebarProps> = ({ onAddContent, itemM
         danger
         title={
           confirm?.kind === 'playlist'
-            ? `Delete playlist “${confirm.name}”?`
+            ? tr('Delete playlist “{name}”?', { name: confirm.name })
             : confirm?.kind === 'playlistFolder'
               ? playlistFolderDeleteTitle(confirm.id, confirm.name)
               : confirm
                 ? folderDeleteTitle(confirm.id, confirm.name)
                 : ''
         }
-        confirmLabel="Delete"
+        confirmLabel={tr('Delete')}
         onConfirm={() => void runConfirm()}
         onClose={() => setConfirm(null)}
       />

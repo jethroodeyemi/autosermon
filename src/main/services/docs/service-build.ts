@@ -14,9 +14,11 @@
  * and what comes out is a playlist per service whose items sit in the order
  * they will be needed, with the schedule pointing at them.
  */
+import { tr, trn } from '../../../shared/i18n'
 import type { Id, Playlist, Schedule, SegmentKind, ServiceItem, Session } from '@shared/types'
 import { SCHEDULE_VERSION } from '@shared/types'
 import { makeId } from '@shared/defaults'
+import { serviceNumber } from './other-words'
 import { DEFAULT_LINES_PER_SLIDE, looksLikeSongSheet, songbookFromText } from './songbook'
 import {
   looksLikeServicePlan,
@@ -67,7 +69,7 @@ export const serviceOrdinal = (name: string, text: string): number => {
     .replace(/[_\-.]+/g, ' ')
   if (/\b(?:2nd|second)\b[^,;]{0,20}\bservice\b|\bservice\b[^,;]{0,12}\b(?:2nd|second)\b/.test(head)) return 2
   if (/\b(?:1st|first)\b[^,;]{0,20}\bservice\b|\bservice\b[^,;]{0,12}\b(?:1st|first)\b/.test(head)) return 1
-  return 0
+  return serviceNumber(head)
 }
 
 /**
@@ -109,7 +111,7 @@ export const buildService = (
 
   for (const doc of documents) {
     if (!doc.text.trim()) {
-      warnings.push(`${doc.name}: no readable text.`)
+      warnings.push(`${doc.name}: ${tr('no readable text.')}`)
       continue
     }
 
@@ -120,7 +122,7 @@ export const buildService = (
     }
 
     if (!looksLikeSongSheet(doc.text)) {
-      warnings.push(`${doc.name}: not a run sheet or song sheet. Imported as is.`)
+      warnings.push(`${doc.name}: ${tr('not a run sheet or song sheet. Imported as is.')}`)
       continue
     }
 
@@ -132,7 +134,7 @@ export const buildService = (
   }
 
   if (!plans.length && !sheets.length) {
-    return { schedules: [], items: [], playlists: [], warnings: [...warnings, 'Nothing could be read from those files.'] }
+    return { schedules: [], items: [], playlists: [], warnings: [...warnings, tr('Nothing could be read from those files.')] }
   }
 
   /*
@@ -147,7 +149,7 @@ export const buildService = (
     return {
       schedules: [],
       items,
-      playlists: [playlistOf('Songs', items.map((i) => i.id))],
+      playlists: [playlistOf(tr('Songs'), items.map((i) => i.id))],
       warnings
     }
   }
@@ -203,7 +205,7 @@ export const buildService = (
     for (const sheet of mine) {
       if (sessions.some((s) => (s.kind ?? 'other') === sheet.segment)) continue
       warnings.push(
-        `${plan.name} has no ${sheet.segment} session. ${sheet.items.length === 1 ? '1 song was' : `${sheet.items.length} songs were`} added at the end.`
+        `${tr('{service} has no {session} session.', { service: plan.name, session: SEGMENT_WORDS[sheet.segment] })} ${trn(sheet.items.length, '{n} song was added at the end.', '{n} songs were added at the end.')}`
       )
       for (const item of sheet.items) {
         const copy = plans.length > 1 ? copyItem(item, plan.name) : item
@@ -230,6 +232,22 @@ export const buildService = (
 }
 
 /* ---------------------------------------------------------------- parts */
+
+/** A part of the service as a warning names it. */
+const SEGMENT_WORDS: Record<SegmentKind, string> = {
+  get praise() { return tr('praise') },
+  get prayer() { return tr('prayer') },
+  get word() { return tr('word') },
+  get thanksgiving() { return tr('thanksgiving') },
+  get reading() { return tr('reading') },
+  get communion() { return tr('communion') },
+  get testimony() { return tr('testimony') },
+  get welcome() { return tr('welcome') },
+  get offering() { return tr('offering') },
+  get specials() { return tr('specials') },
+  get closing() { return tr('closing') },
+  get other() { return tr('other') }
+}
 
 const segmentTag = (kind: SegmentKind): string =>
   kind === 'thanksgiving' ? 'Thanksgiving' : kind === 'closing' ? 'Closing' : 'Praise & Worship'

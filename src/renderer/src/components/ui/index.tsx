@@ -4,6 +4,7 @@
  * Every screen composes from these. They are deliberately thin — layout stays
  * in the screens, and these own only the visual language from the design.
  */
+import { tr, trn } from '@shared/i18n'
 import React, {
   createContext,
   forwardRef,
@@ -887,7 +888,7 @@ const ModalFrame: React.FC<ModalProps> = ({ onClose, title, sub, width = 640, al
               {title && <div className={s.modalTitle}>{title}</div>}
               {sub && <div className={s.modalSub}>{sub}</div>}
             </div>
-            <Button variant="subtle" size="md" icon onClick={onClose} title="Close">
+            <Button variant="subtle" size="md" icon onClick={onClose} title={tr('Close')}>
               ×
             </Button>
           </div>
@@ -918,7 +919,7 @@ export const ConfirmDialog: React.FC<{
   danger?: boolean
   onConfirm: () => void
   onClose: () => void
-}> = ({ open, title, message, confirmLabel = 'Confirm', danger, onConfirm, onClose }) => (
+}> = ({ open, title, message, confirmLabel = tr('Confirm'), danger, onConfirm, onClose }) => (
   <Modal
     open={open}
     onClose={onClose}
@@ -929,7 +930,7 @@ export const ConfirmDialog: React.FC<{
       <>
         {/* Enter answers it, but never with a deletion: a destructive one waits on Cancel. */}
         <Button autoFocus={danger} onClick={onClose}>
-          Cancel
+          {tr('Cancel')}
         </Button>
         <Button autoFocus={!danger} variant={danger ? 'danger' : 'primary'} onClick={() => { onConfirm(); onClose() }}>
           {confirmLabel}
@@ -959,7 +960,7 @@ export const PromptDialog: React.FC<{
   accepts?: (value: string) => boolean
   onSubmit: (value: string) => void
   onClose: () => void
-}> = ({ open, title, label, defaultValue = '', placeholder, confirmLabel = 'Save', allowEmpty, accepts, onSubmit, onClose }) => {
+}> = ({ open, title, label, defaultValue = '', placeholder, confirmLabel = tr('Save'), allowEmpty, accepts, onSubmit, onClose }) => {
   const [value, setValue] = useState(defaultValue)
   const ready = (allowEmpty || value.trim() !== '') && (accepts?.(value.trim()) ?? true)
   useEffect(() => {
@@ -974,7 +975,7 @@ export const PromptDialog: React.FC<{
       zIndex={95}
       footer={
         <>
-          <Button onClick={onClose}>Cancel</Button>
+          <Button onClick={onClose}>{tr('Cancel')}</Button>
           <Button
             variant="primary"
             disabled={!ready}
@@ -1078,9 +1079,9 @@ export const ToastProvider: React.FC<React.PropsWithChildren> = ({ children }) =
       <div className={s.toastStack} data-toast-stack="">
         {more > 0 && (
           <div className={s.toastMore}>
-            <span style={{ flex: 1 }}>{more} more</span>
+            <span style={{ flex: 1 }}>{trn(more, '{n} more', '{n} more')}</span>
             <Button variant="ghost" size="xs" onClick={() => dismiss(toasts.map((t) => t.id))}>
-              Dismiss all
+              {tr('Dismiss all')}
             </Button>
           </div>
         )}
@@ -1091,7 +1092,7 @@ export const ToastProvider: React.FC<React.PropsWithChildren> = ({ children }) =
               {t.message}
             </span>
             {t.count > 1 && <span className={s.toastCount}>×{t.count}</span>}
-            <Button variant="ghost" size="xs" icon title="Dismiss" onClick={() => dismiss([t.id])}>
+            <Button variant="ghost" size="xs" icon title={tr('Dismiss')} onClick={() => dismiss([t.id])}>
               ×
             </Button>
           </div>
@@ -1222,7 +1223,7 @@ export const ColorField: React.FC<{
       <input
         type="color"
         value={swatchHex(value)}
-        title={title ?? 'Pick a color'}
+        title={title ?? tr('Pick a color')}
         onChange={(e) => {
           setDraft(null)
           onChange(e.target.value)
@@ -1240,7 +1241,7 @@ export const ColorField: React.FC<{
       <Input
         mono
         value={draft ?? value}
-        title={title ?? 'Hex color'}
+        title={title ?? tr('Hex color')}
         onChange={(e) => {
           const typed = e.target.value
           setDraft(typed)

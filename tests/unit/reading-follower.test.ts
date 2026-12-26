@@ -374,6 +374,17 @@ describe('the reading followed on the screens', () => {
       }
     })
 
+    it('is followed again in a new transcript, the operator putting the same chapter up', () => {
+      const { follower, hear, put, shows, screen } = takenOver()
+      follower.reset()
+      put(passage(7, 7))
+      shows.length = 0
+      follower.hear('p2', 'let us read', true)
+      say(hear, 'p3', READ)
+      expect(shows.length).toBeGreaterThan(0)
+      expect(screen()).toMatchObject({ ref: 'Psalms 146:8' })
+    })
+
     it('is not taken over by the app’s own moves, or by the operator putting the passage up to begin with', () => {
       const { ctx, screen, put } = app()
       const follower = createReadingFollower(ctx)

@@ -25,6 +25,7 @@
  * a device refresh token at the gateway, which re-verifies it against Clerk's
  * keys. Nothing here is trusted on the app's word.
  */
+import { tr } from '../../shared/i18n'
 import { log } from '../log'
 
 /**
@@ -117,10 +118,10 @@ export class ClerkSession {
     }>
     const first = errors[0]
     if (first) {
-      return new ClerkError(first.long_message ?? first.message ?? 'Sign-in failed. Try again.', first.code ?? 'unknown')
+      return new ClerkError(first.long_message ?? first.message ?? tr('Sign-in failed. Try again.'), first.code ?? 'unknown')
     }
-    if (reply.status === 0) return new ClerkError('Could not reach the sign-in service. Check the internet connection.', 'network')
-    return new ClerkError('Sign-in failed. Try again.', 'unknown')
+    if (reply.status === 0) return new ClerkError(tr('Could not reach the sign-in service. Check the internet connection.'), 'network')
+    return new ClerkError(tr('Sign-in failed. Try again.'), 'unknown')
   }
 
   private static asFactors(raw: unknown): ClerkFactor[] {
@@ -168,7 +169,7 @@ export class ClerkSession {
 
   /** Asks Clerk to email a code, for whichever factor is outstanding. */
   async sendCode(which: 'first' | 'second'): Promise<SignInStep> {
-    if (!this.signInId) throw new ClerkError('The sign-in expired. Start again.', 'no_attempt')
+    if (!this.signInId) throw new ClerkError(tr('The sign-in expired. Start again.'), 'no_attempt')
 
     if (which === 'second') {
       const reply = await this.request(`/v1/client/sign_ins/${this.signInId}/prepare_second_factor`, {
@@ -180,7 +181,7 @@ export class ClerkSession {
 
     const factor = this.factors.find((f) => f.strategy === 'email_code')
     if (!factor?.emailAddressId) {
-      throw new ClerkError('That account cannot be signed in with an emailed code.', 'no_email_factor')
+      throw new ClerkError(tr('That account cannot be signed in with an emailed code.'), 'no_email_factor')
     }
     const reply = await this.request(`/v1/client/sign_ins/${this.signInId}/prepare_first_factor`, {
       strategy: 'email_code',
@@ -192,7 +193,7 @@ export class ClerkSession {
 
   /** Submits an emailed code against whichever factor asked for it. */
   async submitCode(code: string, which: 'first' | 'second'): Promise<SignInStep> {
-    if (!this.signInId) throw new ClerkError('The sign-in expired. Start again.', 'no_attempt')
+    if (!this.signInId) throw new ClerkError(tr('The sign-in expired. Start again.'), 'no_attempt')
     const path = which === 'second' ? 'attempt_second_factor' : 'attempt_first_factor'
     const reply = await this.request(`/v1/client/sign_ins/${this.signInId}/${path}`, {
       strategy: 'email_code',
@@ -217,7 +218,7 @@ export class ClerkSession {
 
   /** Completes a reset by setting the new password with the emailed code. */
   async submitReset(code: string, password: string): Promise<SignInStep> {
-    if (!this.signInId) throw new ClerkError('The password reset expired. Start again.', 'no_attempt')
+    if (!this.signInId) throw new ClerkError(tr('The password reset expired. Start again.'), 'no_attempt')
     const reply = await this.request(`/v1/client/sign_ins/${this.signInId}/attempt_first_factor`, {
       strategy: 'reset_password_email_code',
       code,
@@ -241,7 +242,7 @@ export class ClerkSession {
 
     if (status === 'complete') {
       const sessionId = String(response.created_session_id ?? '')
-      if (!sessionId) throw new ClerkError('Sign-in failed. Try again.', 'no_session')
+      if (!sessionId) throw new ClerkError(tr('Sign-in failed. Try again.'), 'no_session')
       return { kind: 'complete', sessionToken: await this.token(sessionId) }
     }
 
@@ -263,15 +264,15 @@ export class ClerkSession {
       if (opts.preferCode && hasEmailCode) return this.sendCode('first')
       if (this.factors.some((f) => f.strategy === 'password')) return { kind: 'password' }
       if (hasEmailCode) return this.sendCode('first')
-      throw new ClerkError('That account cannot be signed in from the app. Use the browser instead.', 'unsupported')
+      throw new ClerkError(tr('That account cannot be signed in from the app. Use the browser instead.'), 'unsupported')
     }
 
     if (status === 'needs_identifier') {
-      throw new ClerkError('Enter the email address on the account.', 'needs_identifier')
+      throw new ClerkError(tr('Enter the email address on the account.'), 'needs_identifier')
     }
 
     log.warn(`clerk: unexpected sign-in status "${status}"`)
-    throw new ClerkError('Sign-in could not be completed here. Use the browser instead.', 'unsupported')
+    throw new ClerkError(tr('Sign-in could not be completed here. Use the browser instead.'), 'unsupported')
   }
 
   /** Mints a short-lived JWT for the session, for the gateway to verify. */
@@ -279,7 +280,7 @@ export class ClerkSession {
     const reply = await this.request(`/v1/client/sessions/${sessionId}/tokens`, {})
     if (reply.status >= 400) throw ClerkSession.problem(reply)
     const jwt = reply.body?.jwt
-    if (typeof jwt !== 'string' || !jwt) throw new ClerkError('Sign-in failed. Try again.', 'no_token')
+    if (typeof jwt !== 'string' || !jwt) throw new ClerkError(tr('Sign-in failed. Try again.'), 'no_token')
     return jwt
   }
 }

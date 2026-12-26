@@ -192,7 +192,7 @@ import { HEARD_SHARE, RUNS, heardAround, libraryOf, looksLike, referenceOf, shar
 
 const {
   PROVISIONAL_STEPS,
-  SONG_ANNOUNCED,
+  announcesSong,
   announcedEntry,
   SWITCH_AFTER_MS,
   SWITCH_VOICED_SHARE,
@@ -734,7 +734,7 @@ const simulate = (switching, inject, idx, rules = RULES) => {
       settledText.set(e.id, e.text)
       let m = look ? idx.match(heardText, position) : null
       if (m && shouldFollow(m, m.itemId === position?.itemId, true) && (!rules.idleOwn || m.itemId === position?.itemId)) lastLyricAt = e.at
-      if (rules.announce && SONG_ANNOUNCED.test(newWords)) announcedAt = e.at
+      if (rules.announce && announcesSong(newWords)) announcedAt = e.at
       const named = lastNamed
       if (look) lastNamed = m ? { itemId: m.itemId, pairs: m.pairs, good: shouldFollow(m, false, e.sing) } : null
       const staleMs = position ? e.at - lastAgreedAt : Infinity

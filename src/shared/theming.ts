@@ -9,6 +9,7 @@
  * The output's paint-time transform (a screen's own theme) is different and
  * lives in the renderer; see `applyThemeToSlide` in lib/theme.
  */
+import { tr } from './i18n'
 import type { Id, Layer, ServiceItem, Slide, Theme } from './types'
 import { CANVAS, DEFAULT_TEXT_RECT, textSlide } from './defaults'
 import { resizeTextRect, resizeTheme, sizeOf, withSize } from './sizes'
@@ -83,7 +84,7 @@ export function themeItemSlide(slide: Slide, applied: Theme): Slide {
  * cards and pickers show, so a theme's title is seen as well as its words.
  */
 export const themeSampleSlide = (theme: Theme): Slide => {
-  const base = textSlide(theme.sampleText || 'Sample text')
+  const base = textSlide(theme.sampleText || tr('Sample text'))
   const boxes = (theme.textSlots ?? []).map((slot): Layer => ({
     ...(base.layers[0] as Layer & { kind: 'text' }),
     id: `sample:${slot.id}`,

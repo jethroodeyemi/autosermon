@@ -18,9 +18,11 @@
  * Changing the channel takes effect at once: the main process points the
  * updater at the new channel and checks it.
  */
+import { APP_LANGUAGES, appLanguage, appLocale, languageFor, tr, trn, trx } from '@shared/i18n'
 import React, { useEffect, useMemo, useState } from 'react'
 import type { ApiSchema } from '@shared/ipc'
 import type { Settings, UpdateStatus } from '@shared/types'
+import { APP_STORE } from '@/lib/appStore'
 import { useStore } from '@/store'
 import { CleanUpMediaDialog } from '@/components/media/CleanUpMedia'
 import { bytes } from '@/components/media/shared'
@@ -31,6 +33,7 @@ import {
   NoteRow,
   PageBusy,
   PageHead,
+  SelectRow,
   Stack,
   StatusRow,
   SwitchRow,
@@ -51,23 +54,23 @@ const TONE: Record<UpdateStatus['state'], StatusTone> = {
 }
 
 const STATE_LABEL: Record<UpdateStatus['state'], string> = {
-  idle: 'Up to date',
-  checking: 'Checking',
-  available: 'Update available',
-  downloading: 'Downloading',
-  ready: 'Ready to install',
-  installing: 'Restarting…',
-  error: 'Check failed'
+  get idle() { return tr('Up to date') },
+  get checking() { return tr('Checking') },
+  get available() { return tr('Update available') },
+  get downloading() { return tr('Downloading') },
+  get ready() { return tr('Ready to install') },
+  get installing() { return tr('Restarting…') },
+  get error() { return tr('Check failed') }
 }
 
 const PLATFORM_NAME: Record<string, string> = { win32: 'Windows', darwin: 'macOS', linux: 'Linux' }
 
 /** The pages that can be turned off, by the name on their tab. */
 const PAGES: Array<{ id: keyof Settings['features']; label: string }> = [
-  { id: 'slides', label: 'Presentation' },
-  { id: 'bible', label: 'Bible' },
-  { id: 'timer', label: 'Schedule' },
-  { id: 'live', label: 'Live' }
+  { id: 'slides', get label() { return tr('Presentation') } },
+  { id: 'bible', get label() { return tr('Bible') } },
+  { id: 'timer', get label() { return tr('Schedule') } },
+  { id: 'live', get label() { return trx('page', 'Live') } }
 ]
 
 /** The one action an update status offers, the same on every platform. */
@@ -119,7 +122,7 @@ export const GeneralPage: React.FC = () => {
     try {
       await window.autosermon['app:downloadUpdate']()
     } catch (err) {
-      push('error', `Could not download the update. ${err instanceof Error ? err.message : String(err)}`)
+      push('error', tr('Could not download the update. {reason}', { reason: err instanceof Error ? err.message : String(err) }))
     }
   }
 
@@ -127,7 +130,7 @@ export const GeneralPage: React.FC = () => {
     try {
       await window.autosermon['app:installUpdate']()
     } catch (err) {
-      push('error', `Could not install the update. ${err instanceof Error ? err.message : String(err)}`)
+      push('error', tr('Could not install the update. {reason}', { reason: err instanceof Error ? err.message : String(err) }))
     }
   }
 
@@ -142,7 +145,16 @@ export const GeneralPage: React.FC = () => {
     <>
       <PageHead id="version" />
       <Stack>
-        <Card title="Pages">
+        <Card title={tr('Language')}>
+          <SelectRow
+            label={tr('Language')}
+            value={settings.appLanguage}
+            options={[{ value: 'system', label: tr('System default') }, ...APP_LANGUAGES]}
+            onChange={(code) => void patchSettings({ appLanguage: code })}
+          />
+        </Card>
+
+        <Card title={tr('Pages')}>
           {PAGES.map(({ id, label }) => (
             <SwitchRow
               key={id}
@@ -165,71 +177,71 @@ export const GeneralPage: React.FC = () => {
           switch beside the id it sends, in Settings › Account.
         */}
 
-        <Card title="Getting started">
-          <ActionRow label="Setup" button="Open" onClick={() => setOverlay({ onboardingOpen: true })} />
-          <ActionRow label="Tour" button="Start" onClick={() => setOverlay({ tourOpen: true })} />
+        <Card title={tr('Getting started')}>
+          <ActionRow label={tr('Setup')} button={trx('verb', 'Open')} onClick={() => setOverlay({ onboardingOpen: true })} />
+          <ActionRow label={tr('Tour')} button={tr('Start')} onClick={() => setOverlay({ tourOpen: true })} />
         </Card>
 
-        <Card title="Storage">
+        <Card title={tr('Storage')}>
           <ActionRow
-            label="Clean up media"
-            desc={`${media.length.toLocaleString()} ${media.length === 1 ? 'file' : 'files'}, ${bytes(mediaSize)}`}
-            button="Find unused media"
+            label={tr('Clean up media')}
+            desc={trn(media.length, '{n} file, {size}', '{n} files, {size}', { n: media.length.toLocaleString(appLocale()), size: bytes(mediaSize) })}
+            button={tr('Find unused media')}
             onClick={() => setCleaning(true)}
           />
           {userData ? (
             <ActionRow
-              label="App data folder"
+              label={tr('App data folder')}
               desc={userData}
-              button="Open folder"
+              button={tr('Open folder')}
               onClick={() => {
                 void window.autosermon['app:openPath'](userData).catch(() =>
-                  push('error', 'Could not open the folder.')
+                  push('error', tr('Could not open the folder.'))
                 )
               }}
             />
           ) : null}
         </Card>
 
-        <Card title="Version">
+        <Card title={tr('Version')}>
           <InfoRow
             label={`AutoSermon ${info?.version ?? __APP_VERSION__}`}
             value={
               info
-                ? `${PLATFORM_NAME[info.platform] ?? info.platform} · ${info.arch}${info.store ? ' · Microsoft Store' : ''}`
+                ? `${PLATFORM_NAME[info.platform] ?? info.platform} · ${info.arch}${info.store ? ` · ${APP_STORE ? 'App Store' : 'Microsoft Store'}` : ''}`
                 : infoError
-                  ? 'Unavailable'
-                  : 'Reading…'
+                  ? tr('Unavailable')
+                  : tr('Reading…')
             }
             right={
               <Button disabled={state === 'checking'} onClick={() => void check()}>
                 {state === 'checking' ? <Spinner /> : null}
-                Check for updates
+                {tr('Check for updates')}
               </Button>
             }
           />
-          {infoError ? <NoteRow tone="warn">Could not read the app information. {infoError}</NoteRow> : null}
+          {infoError ? <NoteRow tone="warn">{tr('Could not read the app information. {reason}', { reason: infoError })}</NoteRow> : null}
           {showStatus ? (
             <StatusRow
-              label="Update status"
+              label={tr('Update status')}
               desc={
                 status.message ??
                 (state === 'downloading' && typeof status.percent === 'number'
-                  ? `${Math.round(status.percent)}% downloaded`
+                  ? tr('{percent}% downloaded', { percent: Math.round(status.percent) })
                   : status.version
-                    ? `Version ${status.version}`
-                    : 'You have the latest version')
+                    ? tr('Version {version}', { version: status.version })
+                    : tr('You have the latest version'))
               }
               status={STATE_LABEL[state]}
               tone={TONE[state]}
               busy={state === 'checking' || state === 'downloading' || state === 'installing'}
               button={
                 action === 'download'
-                  ? 'Download'
+                  ? tr('Download')
                   : action === 'install'
-                    ? 'Install and restart'
+                    ? tr('Install and restart')
                     : action === 'retry'
-                      ? 'Try again'
+                      ? tr('Try again')
                       : undefined
               }
               onClick={() =>
@@ -239,14 +251,14 @@ export const GeneralPage: React.FC = () => {
           ) : null}
           {hasRelease ? (
             <ActionRow
-              label="What's new"
+              label={tr("What's new")}
               desc={status.version ? `AutoSermon ${status.version}` : undefined}
-              button="Release notes"
+              button={tr('Release notes')}
               onClick={() => setOverlay({ updateOpen: true })}
             />
           ) : null}
           {state === 'ready' ? (
-            <NoteRow tone="warn">Installing restarts AutoSermon</NoteRow>
+            <NoteRow tone="warn">{tr('Installing restarts AutoSermon')}</NoteRow>
           ) : null}
         </Card>
       </Stack>

@@ -6,6 +6,7 @@
  * cards have few or none. A shutter goes by doublings, as a camera's dial
  * does; the rest go straight across their range.
  */
+import { fixed } from '@shared/units'
 import type { CameraControl } from '@shared/switcher'
 import type { VideoInputCamera } from '@shared/types'
 
@@ -22,7 +23,7 @@ type Own = keyof VideoInputCamera
 const OWN: ReadonlyArray<{ id: Own; mode: string; value: string; doubles?: true; text: (v: number, share: number) => string }> = [
   { id: 'focus', mode: 'focusMode', value: 'focusDistance', text: (_v, share) => `${Math.round(share * 100)}%` },
   // In units of 100 microseconds.
-  { id: 'shutter', mode: 'exposureMode', value: 'exposureTime', doubles: true, text: (v) => (v >= 10_000 ? `${(v / 10_000).toFixed(1)}s` : `1/${Math.round(10_000 / v)}`) },
+  { id: 'shutter', mode: 'exposureMode', value: 'exposureTime', doubles: true, text: (v) => (v >= 10_000 ? `${fixed(v / 10_000, 1)}s` : `1/${Math.round(10_000 / v)}`) },
   { id: 'whiteBalance', mode: 'whiteBalanceMode', value: 'colorTemperature', text: (v) => `${Math.round(v)}K` }
 ]
 

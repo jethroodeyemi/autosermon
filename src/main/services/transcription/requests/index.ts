@@ -15,7 +15,9 @@
  * afterwards ("thank you my dear", "you don't have it, okay") cannot restart
  * the card the congregation is reading.
  */
+import { tr, trx } from '../../../../shared/i18n'
 import { makeId } from '../../../../shared/defaults'
+import { shownRef } from '../../../../shared/book-name'
 import { playbackOrder, slidePosition, stepSlide } from '../../../../shared/stage'
 import { formatRef } from '../../bible/parser'
 import { overlapScore } from '../detect'
@@ -32,12 +34,19 @@ import type {
   VerseRef
 } from '../../../../shared/types'
 
+/** The same words for the rules, which are in English (asked.ts), and how to tell what was said from what a rule read. */
+export interface AskedWords {
+  window: string
+  fresh: string
+  said: (heard: string) => string
+}
+
 export interface Requests {
   /**
    * A settled paragraph, and the words that arrived since the last look.
    * Returns true when it acted, so the older voice commands stand aside.
    */
-  observe: (lineId: string, window: string, fresh: string, heardAt?: number) => boolean
+  observe: (lineId: string, window: string, fresh: string, heardAt?: number, asked?: AskedWords) => boolean
   /** Put back what an act replaced. */
   undo: (id: Id) => boolean
   /** Carry out something that was only offered. */
@@ -74,27 +83,27 @@ const HOLD_RENEWALS = 3
 const offerAction = (intent: Intent): string => {
   switch (intent.do) {
     case 'show-ref':
-      return 'show'
+      return trx('verb', 'show')
     case 'verse-step':
-      return intent.delta > 0 ? 'next verse' : 'previous verse'
+      return intent.delta > 0 ? tr('next verse') : tr('previous verse')
     case 'verse-goto':
-      return `verse ${intent.verse}`
+      return tr('verse {number}', { number: intent.verse })
     case 'chapter-step':
-      return intent.delta > 0 ? 'next chapter' : 'previous chapter'
+      return intent.delta > 0 ? tr('next chapter') : tr('previous chapter')
     case 'slide-step':
-      return intent.delta > 0 ? 'next slide' : 'previous slide'
+      return intent.delta > 0 ? tr('next slide') : tr('previous slide')
     case 'slide-goto':
-      return `slide ${intent.index + 1}`
+      return tr('slide {number}', { number: intent.index + 1 })
     case 'restore':
-      return 'put back'
+      return tr('put back')
     case 'hold':
-      return 'hold'
+      return tr('hold')
     case 'release':
-      return 'release'
+      return tr('release')
     case 'translation':
-      return 'switch to'
+      return tr('switch to')
     case 'stand-by':
-      return 'stand by'
+      return tr('stand by')
     default:
       return intent.do
   }
@@ -198,9 +207,9 @@ export const createRequests = (ctx: ServiceContext, follower?: ReadingFollower):
   const showRef = (ref: VerseRef, translation: string | undefined, heardAt?: number): { ok: boolean; why?: string } => {
     const wanted = translation ?? ctx.settings().bible.defaultTranslation
     const verses = versesFor(wanted, ref)
-    if (!verses.length) return { ok: false, why: `that passage is not in ${wanted}` }
+    if (!verses.length) return { ok: false, why: tr('that passage is not in {id}', { id: wanted }) }
     const content: ProgramContent = { type: 'scripture', verses, ref: formatRef(ref), translation: wanted }
-    if (!showContent(content, heardAt)) return { ok: false, why: 'the screen is busy' }
+    if (!showContent(content, heardAt)) return { ok: false, why: tr('the screen is busy') }
     lastRef = { ref, at: Date.now() }
     return { ok: true }
   }
@@ -272,6 +281,9 @@ export const createRequests = (ctx: ServiceContext, follower?: ReadingFollower):
     }
   }
 
+  /** A reference as the operator reads it, its book named as the Bible in use names it. */
+  const named = (ref: VerseRef): string => ctx.services.bible?.refShown?.(ref) ?? formatRef(ref)
+
   /** Carries out one intent. Returns what the operator should be told. */
   const carry = (reading: Reading, heardAt?: number): { decision: HeardRequest['decision']; action: string; target: string; why?: string } => {
     const world = worldNow()
@@ -281,24 +293,24 @@ export const createRequests = (ctx: ServiceContext, follower?: ReadingFollower):
         return { decision: 'declined', action: 'nothing', target: '', why: intent.why }
       case 'stand-by':
         standByUntil = Date.now() + STAND_BY_MS
-        return { decision: 'acted', action: 'standing by', target: 'for the next passage', why: undefined }
+        return { decision: 'acted', action: tr('standing by for the next passage'), target: '', why: undefined }
       case 'song':
         return { decision: 'offered', action: 'song', target: intent.title }
       case 'show-ref': {
         const done = showRef(intent.ref, intent.translation, heardAt)
         return done.ok
-          ? { decision: 'acted', action: 'showed', target: formatRef(intent.ref) }
-          : { decision: 'declined', action: 'nothing', target: formatRef(intent.ref), why: done.why }
+          ? { decision: 'acted', action: tr('showed {reference}', { reference: named(intent.ref) }), target: '' }
+          : { decision: 'declined', action: 'nothing', target: named(intent.ref), why: done.why }
       }
       case 'verse-step': {
         const live = liveScripture()
-        if (!live) return { decision: 'declined', action: 'nothing', target: '', why: 'no verse is up' }
+        if (!live) return { decision: 'declined', action: 'nothing', target: '', why: tr('no verse is up') }
         const next = { ...live.ref, verse: intent.from + intent.delta, endVerse: undefined }
         if (versesFor(live.translation, next).length) {
           const done = showRef(next, live.translation, heardAt)
           return done.ok
-            ? { decision: 'acted', action: 'showed', target: formatRef(next) }
-            : { decision: 'declined', action: 'nothing', target: formatRef(next), why: done.why }
+            ? { decision: 'acted', action: tr('showed {reference}', { reference: named(next) }), target: '' }
+            : { decision: 'declined', action: 'nothing', target: named(next), why: done.why }
         }
         // Over the edge of the chapter, the way the older commands roll it.
         const rolled =
@@ -308,42 +320,42 @@ export const createRequests = (ctx: ServiceContext, follower?: ReadingFollower):
         if (rolled && versesFor(live.translation, rolled).length) {
           const done = showRef(rolled, live.translation, heardAt)
           return done.ok
-            ? { decision: 'acted', action: 'showed', target: formatRef(rolled) }
-            : { decision: 'declined', action: 'nothing', target: formatRef(rolled), why: done.why }
+            ? { decision: 'acted', action: tr('showed {reference}', { reference: named(rolled) }), target: '' }
+            : { decision: 'declined', action: 'nothing', target: named(rolled), why: done.why }
         }
-        return { decision: 'declined', action: 'nothing', target: '', why: 'there is no verse that way' }
+        return { decision: 'declined', action: 'nothing', target: '', why: tr('there is no verse that way') }
       }
       case 'verse-goto': {
         const live = liveScripture()
-        if (!live) return { decision: 'declined', action: 'nothing', target: '', why: 'no passage is up' }
+        if (!live) return { decision: 'declined', action: 'nothing', target: '', why: tr('no passage is up') }
         const next = { ...live.ref, verse: intent.verse, endVerse: undefined }
         if (!versesFor(live.translation, next).length) {
           return {
             decision: 'declined',
             action: 'nothing',
-            target: formatRef(next),
-            why: `${live.ref.book} ${live.ref.chapter} has no verse ${intent.verse}`
+            target: named(next),
+            why: tr('{book} {chapter} has no verse {number}', { book: live.verses[0]?.localBook ?? live.ref.book, chapter: live.ref.chapter, number: intent.verse })
           }
         }
         const done = showRef(next, live.translation, heardAt)
         return done.ok
-          ? { decision: 'acted', action: 'showed', target: formatRef(next) }
-          : { decision: 'declined', action: 'nothing', target: formatRef(next), why: done.why }
+          ? { decision: 'acted', action: tr('showed {reference}', { reference: named(next) }), target: '' }
+          : { decision: 'declined', action: 'nothing', target: named(next), why: done.why }
       }
       case 'chapter-step': {
         const live = liveScripture()
-        if (!live) return { decision: 'declined', action: 'nothing', target: '', why: 'no passage is up' }
+        if (!live) return { decision: 'declined', action: 'nothing', target: '', why: tr('no passage is up') }
         const next = { ...live.ref, chapter: live.ref.chapter + intent.delta, verse: 1, endVerse: undefined }
         const done = showRef(next, live.translation, heardAt)
         return done.ok
-          ? { decision: 'acted', action: 'showed', target: formatRef(next) }
-          : { decision: 'declined', action: 'nothing', target: formatRef(next), why: done.why }
+          ? { decision: 'acted', action: tr('showed {reference}', { reference: named(next) }), target: '' }
+          : { decision: 'declined', action: 'nothing', target: named(next), why: done.why }
       }
       case 'slide-step':
       case 'slide-goto': {
-        if (world.live?.kind !== 'slide') return { decision: 'declined', action: 'nothing', target: '', why: 'no deck is loaded' }
+        if (world.live?.kind !== 'slide') return { decision: 'declined', action: 'nothing', target: '', why: tr('no deck is loaded') }
         const item = ctx.services.library?.getItem(world.live.itemId)
-        if (!item?.slides.length) return { decision: 'declined', action: 'nothing', target: '', why: 'no deck is loaded' }
+        if (!item?.slides.length) return { decision: 'declined', action: 'nothing', target: '', why: tr('no deck is loaded') }
         /*
          * In the order the item plays, its arrangement's when it has one, from
          * the slide that is up found by its id: the desk numbers slides by the
@@ -363,29 +375,29 @@ export const createRequests = (ctx: ServiceContext, follower?: ReadingFollower):
           }
         }
         const slide = order[index]
-        if (!slide) return { decision: 'declined', action: 'nothing', target: '', why: 'the deck ends there' }
+        if (!slide) return { decision: 'declined', action: 'nothing', target: '', why: tr('the deck ends there') }
         const content: ProgramContent = { type: 'slide', itemId: item.id, slideIndex: index, slide }
         return showContent(content, heardAt)
-          ? { decision: 'acted', action: 'moved to', target: `slide ${index + 1} of ${order.length}` }
-          : { decision: 'declined', action: 'nothing', target: '', why: 'the screen is busy' }
+          ? { decision: 'acted', action: tr('moved to slide {number} of {total}', { number: index + 1, total: order.length }), target: '' }
+          : { decision: 'declined', action: 'nothing', target: '', why: tr('the screen is busy') }
       }
       case 'restore': {
         const live = ctx.services.program?.state().content ?? null
         const back = history.find((h) => !sameContent(h.content, live))
-        if (!back) return { decision: 'declined', action: 'nothing', target: '', why: 'nothing to put back' }
+        if (!back) return { decision: 'declined', action: 'nothing', target: '', why: tr('nothing to put back') }
         return showContent(back.content, heardAt)
-          ? { decision: 'acted', action: 'put back', target: back.content.type === 'scripture' ? back.content.ref : 'the last slide' }
-          : { decision: 'declined', action: 'nothing', target: '', why: 'the screen is busy' }
+          ? { decision: 'acted', action: back.content.type === 'scripture' ? tr('put back {reference}', { reference: shownRef(back.content.ref, back.content.verses) }) : tr('put back the last slide'), target: '' }
+          : { decision: 'declined', action: 'nothing', target: '', why: tr('the screen is busy') }
       }
       case 'hold': {
         const content = ctx.services.program?.state().content ?? null
-        if (!content) return { decision: 'declined', action: 'nothing', target: '', why: 'nothing to hold' }
+        if (!content) return { decision: 'declined', action: 'nothing', target: '', why: tr('nothing to hold') }
         if (!sameContent(content, heldContent)) {
           heldContent = content
           holdsUsed = 0
         }
         if (holdsUsed >= HOLD_RENEWALS) {
-          return { decision: 'declined', action: 'nothing', target: '', why: 'hold limit reached' }
+          return { decision: 'declined', action: 'nothing', target: '', why: tr('hold limit reached') }
         }
         holdsUsed += 1
         /*
@@ -397,23 +409,23 @@ export const createRequests = (ctx: ServiceContext, follower?: ReadingFollower):
         const ms = holdMs() || 120_000
         ctx.services.program?.show(content, { holdMs: ms, rank: 'verse', settled: true })
         ours = content
-        return { decision: 'acted', action: 'held', target: `${Math.round(ms / 1000)}s more (${holdsUsed} of ${HOLD_RENEWALS})` }
+        return { decision: 'acted', action: tr('held {seconds}s more ({count} of {total})', { seconds: Math.round(ms / 1000), count: holdsUsed, total: HOLD_RENEWALS }), target: '' }
       }
       case 'release':
         holdsUsed = HOLD_RENEWALS
-        return { decision: 'acted', action: 'released', target: 'the hold' }
+        return { decision: 'acted', action: tr('released the hold'), target: '' }
       case 'translation': {
         const live = liveScripture()
-        if (!live) return { decision: 'declined', action: 'nothing', target: intent.id, why: 'no verse is up' }
+        if (!live) return { decision: 'declined', action: 'nothing', target: intent.id, why: tr('no verse is up') }
         const verses = versesFor(intent.id, live.ref)
-        if (!verses.length) return { decision: 'declined', action: 'nothing', target: intent.id, why: `${intent.id} has nothing for that passage` }
+        if (!verses.length) return { decision: 'declined', action: 'nothing', target: intent.id, why: tr('{id} has nothing for that passage', { id: intent.id }) }
         const content: ProgramContent = { type: 'scripture', verses, ref: formatRef(live.ref), translation: intent.id }
-        if (!showContent(content, heardAt)) return { decision: 'declined', action: 'nothing', target: intent.id, why: 'the screen is busy' }
+        if (!showContent(content, heardAt)) return { decision: 'declined', action: 'nothing', target: intent.id, why: tr('the screen is busy') }
         if (intent.sticky) void ctx.patchSettings({ bible: { defaultTranslation: intent.id } })
-        return { decision: 'acted', action: 'switched to', target: intent.id }
+        return { decision: 'acted', action: tr('switched to {id}', { id: intent.id }), target: '' }
       }
       default:
-        return { decision: 'declined', action: 'nothing', target: '', why: 'nothing to do' }
+        return { decision: 'declined', action: 'nothing', target: '', why: tr('nothing to do') }
     }
   }
 
@@ -456,7 +468,7 @@ export const createRequests = (ctx: ServiceContext, follower?: ReadingFollower):
     offers.set(id, { reading, heardAt, at: Date.now() })
     const target =
       reading.intent.do === 'show-ref'
-        ? formatRef(reading.intent.ref)
+        ? named(reading.intent.ref)
         : reading.intent.do === 'song'
           ? reading.intent.title
           : reading.intent.do === 'translation'
@@ -482,7 +494,7 @@ export const createRequests = (ctx: ServiceContext, follower?: ReadingFollower):
     return false
   }
 
-  const implicitHold = (fresh: string): void => {
+  const implicitHold = (fresh: string, said: AskedWords['said']): void => {
     const content = ctx.services.program?.state().content ?? null
     if (!content || content.type !== 'scripture' || !sameContent(content, ours)) return
     const text = content.verses.map((v) => v.text).join(' ')
@@ -498,16 +510,16 @@ export const createRequests = (ctx: ServiceContext, follower?: ReadingFollower):
     say({
       id: makeId(),
       at: Date.now(),
-      heard: fresh.slice(-90),
+      heard: said(fresh.slice(-90)),
       rule: 'still-reading',
       decision: 'acted',
-      action: 'held',
-      target: `${Math.round(ms / 1000)}s more (${holdsUsed} of ${HOLD_RENEWALS})`
+      action: tr('held {seconds}s more ({count} of {total})', { seconds: Math.round(ms / 1000), count: holdsUsed, total: HOLD_RENEWALS }),
+      target: ''
     })
   }
 
   return {
-    observe(lineId, window, fresh, heardAt) {
+    observe(lineId, window, fresh, heardAt, asked = { window, fresh, said: (heard) => heard }) {
       if (mode() === 'off') return false
       remember()
       for (const ref of (() => {
@@ -520,9 +532,10 @@ export const createRequests = (ctx: ServiceContext, follower?: ReadingFollower):
         recentRefs.push({ ref, at: Date.now() })
       }
       recentRefs = recentRefs.filter((r) => Date.now() - r.at < 45_000).slice(-20)
-      implicitHold(fresh)
+      implicitHold(fresh, asked.said)
 
-      const reading = read(window, fresh, worldNow())
+      const found = read(asked.window, asked.fresh, worldNow())
+      const reading = found && { ...found, heard: asked.said(found.heard) }
       if (!reading) {
         /*
          * A deictic request that named nothing waits for the reference it
@@ -537,7 +550,7 @@ export const createRequests = (ctx: ServiceContext, follower?: ReadingFollower):
               intent: { do: 'show-ref', ref: named.ref },
               rule: 'stand-by',
               span: formatRef(named.ref),
-              heard: fresh
+              heard: asked.said(asked.fresh)
             }
             if (mode() === 'act') {
               carryOut(waiting, heardAt)
@@ -571,7 +584,7 @@ export const createRequests = (ctx: ServiceContext, follower?: ReadingFollower):
           decision: 'declined',
           action: 'nothing',
           target: '',
-          why: 'the next verse is already up'
+          why: tr('the next verse is already up')
         })
         return false
       }
@@ -602,7 +615,7 @@ export const createRequests = (ctx: ServiceContext, follower?: ReadingFollower):
       undosAt = [...undosAt.filter((at) => Date.now() - at < UNDO_STORM_MS), Date.now()]
       if (undosAt.length >= 3 && !quietened) {
         quietened = true
-        ctx.toast('warn', 'Requests from the room will now be suggested, not shown.')
+        ctx.toast('warn', tr('Requests from the room will now be suggested, not shown.'))
         log.warn('requests: three undos in two minutes, dropping to suggest for this session')
       }
       return true

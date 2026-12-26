@@ -10,6 +10,7 @@
  * `flex` for the stage, which means the stage absorbs window resizes while
  * the sidebars keep the width the operator chose.
  */
+import { appLanguage, tr } from '@shared/i18n'
 import React, { useCallback, useEffect, useId, useRef, useState } from 'react'
 import s from './panels.module.css'
 import { cx } from '../ui'
@@ -249,13 +250,13 @@ export const PanelGroup: React.FC<PanelGroupProps> = ({
               <div
                 role="separator"
                 aria-orientation={horizontal ? 'vertical' : 'horizontal'}
-                aria-label={`Resize ${handleTarget.id} panel`}
+                aria-label={appLanguage() === 'en' ? `Resize ${handleTarget.id} panel` : tr('Resize panel')}
                 tabIndex={0}
                 className={cx(s.handle, horizontal ? s.handleV : s.handleH, dragging === handleTarget.id && s.handleActive)}
                 onPointerDown={startDrag(handleTarget.id, handleTarget.sign)}
                 onDoubleClick={resetPanel(handleTarget.id)}
                 onKeyDown={onHandleKey(handleTarget.id, handleTarget.sign)}
-                title="Drag to resize · double-click to reset"
+                title={tr('Drag to resize · double-click to reset')}
               >
                 <span className={s.handleLine} />
               </div>

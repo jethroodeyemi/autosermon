@@ -8,6 +8,7 @@
  * system already has a name for the machine; that is the starting point, and
  * the operator can change it.
  */
+import { tr } from '../../shared/i18n'
 import { hostname } from 'node:os'
 
 /** The name every install shipped with before this; replaced on start-up. */
@@ -17,9 +18,9 @@ export const LEGACY_DEVICE_NAME = 'This computer'
 export const DEVICE_NAME_MAX = 60
 
 const PLATFORM_FALLBACK: Record<string, string> = {
-  win32: 'Windows PC',
+  get win32() { return tr('Windows PC') },
   darwin: 'Mac',
-  linux: 'Linux computer'
+  get linux() { return tr('Linux computer') }
 }
 
 /** A name as typed or reported, trimmed to something a list can show. */
@@ -48,5 +49,5 @@ export function computerName(raw?: string, platform: string = process.platform):
     host = ''
   }
   const name = cleanDeviceName(host.split('.')[0].replace(/[-_]+/g, ' '))
-  return name || PLATFORM_FALLBACK[platform] || 'Computer'
+  return name || PLATFORM_FALLBACK[platform] || tr('Computer')
 }

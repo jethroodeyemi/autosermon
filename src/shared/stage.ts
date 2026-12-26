@@ -8,6 +8,8 @@
  *
  * Pure, so main (the next slide) and every window (the words) agree.
  */
+import { tr, trx } from './i18n'
+import { shownRef } from './book-name'
 import type {
   Output,
   ProgramContent,
@@ -48,18 +50,18 @@ export const STAGE_OBJECT_KINDS: readonly StageObjectKind[] = [
 
 /** Each kind as the editor names it. */
 export const STAGE_OBJECT_LABELS: Record<StageObjectKind, string> = {
-  'current-slide': 'Current slide',
-  'next-slide': 'Next slide',
-  'current-text': 'Current slide text',
-  'next-text': 'Next slide text',
-  notes: 'Notes',
-  clock: 'Clock',
-  timer: 'Timer',
-  message: 'Stage message',
-  item: 'Presentation name',
-  group: 'Group',
-  text: 'Text',
-  output: 'Output'
+  get 'current-slide'() { return tr('Current slide') },
+  get 'next-slide'() { return tr('Next slide') },
+  get 'current-text'() { return tr('Current slide text') },
+  get 'next-text'() { return tr('Next slide text') },
+  get notes() { return tr('Notes') },
+  get clock() { return tr('Clock') },
+  get timer() { return tr('Timer') },
+  get message() { return tr('Stage message') },
+  get item() { return tr('Presentation name') },
+  get group() { return trx('slide', 'Group') },
+  get text() { return tr('Text') },
+  get output() { return tr('Output') }
 }
 
 /** Whether an output faces the platform. Absent is audience. */
@@ -248,7 +250,8 @@ export const contentWords = (content: ProgramContent | null | undefined): string
         .map((v) => lines(v.text ?? ''))
         .filter(Boolean)
         .join(' ')
-      const reference = content.translation ? `${content.ref} (${content.translation})` : content.ref
+      const shown = shownRef(content.ref, content.verses)
+      const reference = content.translation ? `${shown} (${content.translation})` : shown
       return [verses, reference].filter(Boolean).join('\n')
     }
     case 'note':
@@ -275,7 +278,7 @@ export const contentItemName = (
 ): string => {
   if (!content) return ''
   if (content.type === 'slide') return nameOf(content.itemId) ?? ''
-  if (content.type === 'scripture') return content.ref
+  if (content.type === 'scripture') return shownRef(content.ref, content.verses)
   return ''
 }
 
@@ -291,7 +294,7 @@ const START: Record<StageObjectKind, { rect: Rect; style?: Partial<TextStyle>; t
   message: { rect: { x: 160, y: 800, w: 1600, h: 220 }, style: { color: '#ff6b6b' } },
   item: { rect: { x: 360, y: 460, w: 1200, h: 160 }, style: { color: '#d4d4d4', fontWeight: 500 } },
   group: { rect: { x: 360, y: 460, w: 1200, h: 160 }, style: { color: '#d4d4d4', fontWeight: 500 } },
-  text: { rect: { x: 360, y: 460, w: 1200, h: 160 }, text: 'Text' },
+  text: { rect: { x: 360, y: 460, w: 1200, h: 160 }, get text() { return tr('Text') } },
   output: { rect: { x: 480, y: 270, w: 960, h: 540 } }
 }
 
@@ -375,7 +378,7 @@ export const movingPictures = (
 }
 
 /** A layout with nothing on it yet. */
-export const blankStageLayout = (name = 'New layout'): StageLayout => {
+export const blankStageLayout = (name = tr('New layout')): StageLayout => {
   const now = Date.now()
   return { id: makeId(), name, background: '#000000', objects: [], createdAt: now, updatedAt: now }
 }
@@ -384,19 +387,19 @@ export const blankStageLayout = (name = 'New layout'): StageLayout => {
 
 /** What a condition can read, as the editor names it, and the tests that make sense for it. */
 export const STAGE_CONDITION_SOURCES: Array<{ source: StageConditionSource; label: string; tests: StageConditionTest[] }> = [
-  { source: 'current-text', label: 'Current slide text', tests: ['has-text', 'no-text'] },
-  { source: 'next-text', label: 'Next slide text', tests: ['has-text', 'no-text'] },
-  { source: 'notes', label: 'Notes', tests: ['has-text', 'no-text'] },
-  { source: 'message', label: 'Stage message', tests: ['has-text', 'no-text'] },
-  { source: 'group', label: 'Slide group', tests: ['has-text', 'no-text'] },
-  { source: 'timer', label: 'Timer', tests: ['running', 'stopped'] }
+  { source: 'current-text', get label() { return tr('Current slide text') }, tests: ['has-text', 'no-text'] },
+  { source: 'next-text', get label() { return tr('Next slide text') }, tests: ['has-text', 'no-text'] },
+  { source: 'notes', get label() { return tr('Notes') }, tests: ['has-text', 'no-text'] },
+  { source: 'message', get label() { return tr('Stage message') }, tests: ['has-text', 'no-text'] },
+  { source: 'group', get label() { return tr('Slide group') }, tests: ['has-text', 'no-text'] },
+  { source: 'timer', get label() { return tr('Timer') }, tests: ['running', 'stopped'] }
 ]
 
 export const STAGE_CONDITION_TESTS: Record<StageConditionTest, string> = {
-  'has-text': 'Has text',
-  'no-text': 'Does not have text',
-  running: 'Is running',
-  stopped: 'Is not running'
+  get 'has-text'() { return tr('Has text') },
+  get 'no-text'() { return tr('Does not have text') },
+  get running() { return tr('Is running') },
+  get stopped() { return tr('Is not running') }
 }
 
 /** What the conditions are tested against, read from the program and the timer. */

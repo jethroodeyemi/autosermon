@@ -19,6 +19,7 @@
  *
  * Pure: the program service keeps them, and the tests read them here.
  */
+import { tr } from './i18n'
 import type { Id, Look, LookScreen, NoteBoxes, Output, VerseBoxes } from './types'
 import { coerceOutputLayers } from './props'
 import { isAudienceOutput } from './stage'
@@ -79,7 +80,7 @@ const sameBoxes = (a: VerseBoxes | NoteBoxes | null | undefined, b: VerseBoxes |
 /** A look made from the audience screens as they are. */
 export const lookFromOutputs = (name: string, outputs: readonly Output[], id: Id = makeId()): Look => ({
   id,
-  name: cleanName(name) || 'Look',
+  name: cleanName(name) || tr('Look'),
   screens: Object.fromEntries(outputs.filter(isAudienceOutput).map((o) => [o.id, lookScreenOf(o)]))
 })
 
@@ -196,7 +197,7 @@ export const coerceLooks = (raw: unknown): Look[] => {
 
 /** A name not yet taken: "Worship", then "Worship 2". */
 export const freeLookName = (looks: readonly Look[], wanted: string): string => {
-  const base = cleanName(wanted) || 'Look'
+  const base = cleanName(wanted) || tr('Look')
   const taken = new Set(looks.map((l) => l.name.toLowerCase()))
   if (!taken.has(base.toLowerCase())) return base
   for (let n = 2; ; n++) if (!taken.has(`${base} ${n}`.toLowerCase())) return `${base} ${n}`

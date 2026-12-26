@@ -6,6 +6,7 @@
  * PowerPoint always came in as pictures of its slides, which nothing said and
  * nobody could change (22 Dec). The last answers are offered again.
  */
+import { tr, trn } from '@shared/i18n'
 import React, { useEffect, useRef, useState } from 'react'
 import type { Id } from '@shared/types'
 import { isPowerPointFile, isTextFile, type PowerPointImport } from '@shared/import-files'
@@ -17,9 +18,9 @@ import { importFiles } from '@/lib/importFiles'
 import s from './overlays.module.css'
 
 const POWERPOINT_CHOICES: Array<{ value: PowerPointImport; label: string; desc: string }> = [
-  { value: 'images', label: 'Images', desc: 'Looks exactly as in PowerPoint' },
-  { value: 'slides', label: 'Editable slides', desc: 'Text, pictures and shapes stay editable' },
-  { value: 'text', label: 'Text only', desc: 'Uses your default theme' }
+  { value: 'images', get label() { return tr('Images') }, get desc() { return tr('Looks exactly as in PowerPoint') } },
+  { value: 'slides', get label() { return tr('Editable slides') }, get desc() { return tr('Text, pictures and shapes stay editable') } },
+  { value: 'text', get label() { return tr('Text only') }, get desc() { return tr('Uses your default theme') } }
 ]
 
 const nameOf = (path: string): string => path.split(/[\\/]/).pop() ?? path
@@ -92,7 +93,7 @@ export const ImportDialog: React.FC = () => {
         playlistId: playlistId || null
       })
     } catch (err) {
-      push('error', `Import failed. ${err instanceof Error ? err.message : ''}`.trim())
+      push('error', tr('Import failed. {reason}', { reason: err instanceof Error ? err.message : '' }).trim())
     }
   }
 
@@ -101,14 +102,14 @@ export const ImportDialog: React.FC = () => {
     <Modal
       open
       onClose={close}
-      title={decks && !texts ? 'Import PowerPoint' : 'Import files'}
-      sub={paths.length === 1 ? nameOf(paths[0]) : `${paths.length} files`}
+      title={decks && !texts ? tr('Import PowerPoint') : tr('Import files')}
+      sub={paths.length === 1 ? nameOf(paths[0]) : trn(paths.length, '{n} file', '{n} files')}
       width={460}
       footer={
         <>
-          <Button onClick={close}>Cancel</Button>
+          <Button onClick={close}>{tr('Cancel')}</Button>
           <Button variant="primary" onClick={() => void run()}>
-            Import
+            {tr('Import')}
           </Button>
         </>
       }
@@ -120,7 +121,7 @@ export const ImportDialog: React.FC = () => {
         }}
       >
         {decks && (
-          <div className={s.choices} role="radiogroup" aria-label="Import PowerPoint as">
+          <div className={s.choices} role="radiogroup" aria-label={tr('Import PowerPoint as')}>
             {POWERPOINT_CHOICES.map((c) => {
               const missing = c.value === 'images' && installed === false
               return (
@@ -137,7 +138,7 @@ export const ImportDialog: React.FC = () => {
                   />
                   <span>
                     <span className={s.choiceLabel}>{c.label}</span>
-                    <span className={s.choiceDesc}>{missing ? 'Requires PowerPoint on this computer' : c.desc}</span>
+                    <span className={s.choiceDesc}>{missing ? tr('Requires PowerPoint on this computer') : c.desc}</span>
                   </span>
                 </label>
               )
@@ -146,11 +147,11 @@ export const ImportDialog: React.FC = () => {
         )}
 
         <label className={s.fieldLabel}>
-          Library folder
+          {tr('Library folder')}
           <Select
             size="md"
             value={folderId}
-            aria-label="Library folder"
+            aria-label={tr('Library folder')}
             onChange={(e) => {
               folderChosen.current = true
               setFolderId(e.target.value)
@@ -165,9 +166,9 @@ export const ImportDialog: React.FC = () => {
         </label>
 
         <label className={s.fieldLabel}>
-          Playlist (optional)
-          <Select size="md" value={playlistId} aria-label="Playlist" onChange={(e) => setPlaylistId(e.target.value)}>
-            <option value="">Not in a playlist</option>
+          {tr('Playlist (optional)')}
+          <Select size="md" value={playlistId} aria-label={tr('Playlist')} onChange={(e) => setPlaylistId(e.target.value)}>
+            <option value="">{tr('Not in a playlist')}</option>
             {playlists.map((p) => (
               <option key={p.id} value={p.id}>
                 {p.name}

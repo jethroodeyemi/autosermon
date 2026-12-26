@@ -11,7 +11,7 @@
 import { describe, expect, it } from 'vitest'
 import {
   ANNOUNCED_MS,
-  SONG_ANNOUNCED,
+  announcesSong,
   SWITCH_AFTER_MS,
   SongEntry,
   SongIndex,
@@ -188,7 +188,7 @@ describe('a phrase two songs share', () => {
   it('puts a song just announced up over nothing, on two lines of its own', () => {
     // s13, 3438 s, The WORD: the leader hands the choir the song, and sings its first line.
     const said = "Let's be on our feet as we begin to worship our God. Choir, please help us with this song."
-    expect(SONG_ANNOUNCED.test(said)).toBe(true)
+    expect(announcesSong(said)).toBe(true)
     const first = index.match(`${said} From the rising Not the To the sanctity of all.`, null)!
     const second = index.match(`${said} From the rising Not the To the sanctity of all. Your name is to be our Lord.`, null)!
     for (const m of [first, second]) expect(m.itemId).toBe('from-the-rising-of-the-sun')
@@ -205,7 +205,7 @@ describe('a phrase two songs share', () => {
     expect(announcedEntry(ANNOUNCED_MS + 1, false, second, true, before)).toBe(false)
     expect(announcedEntry(15_000, false, second, true, null)).toBe(false)
     expect(announcedEntry(15_000, false, second, true, { itemId: 'how-great-is-our-god', good: true })).toBe(false)
-    expect(SONG_ANNOUNCED.test('Let us pray. Father, we thank you for this song in our hearts.')).toBe(false)
+    expect(announcesSong('Let us pray. Father, we thank you for this song in our hearts.')).toBe(false)
   })
 
   it('counts every pair as novel with nothing up, and for the song up itself', () => {

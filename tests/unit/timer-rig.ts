@@ -4,12 +4,12 @@
  */
 import type { ServiceContext } from '../../src/main/context'
 import { defaultSettings } from '../../src/shared/defaults'
-import { SESSION_TIMER_ID, SESSION_TIMER_NAME, coerceAppTimer, newAppTimer } from '../../src/shared/timers'
+import { SESSION_TIMER_ID, sessionTimerName, coerceAppTimer, newAppTimer } from '../../src/shared/timers'
 import type { AppTimer, AppTimerState, MainEvent, Settings, TimerState } from '../../src/shared/types'
 
 /** The timer a library starts with; it goes on past zero, as the one clock did. */
 export const sessionTimer = (over: Partial<AppTimer> = {}): AppTimer => ({
-  ...newAppTimer(SESSION_TIMER_NAME, 1),
+  ...newAppTimer(sessionTimerName(), 1),
   id: SESSION_TIMER_ID,
   allowOverrun: true,
   ...over

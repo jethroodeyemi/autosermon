@@ -1,3 +1,4 @@
+import { tr } from '@shared/i18n'
 import { useEffect, useMemo, useSyncExternalStore } from 'react'
 import { BUNDLED_FONTS, fontNames, type FontFace } from '@shared/fonts'
 import type { SearchOption } from '@/components/ui/searchOptions'
@@ -14,14 +15,14 @@ import { keyPlatform } from './chord'
  *
  * The operator's window reads Latin only, the subset every slide uses, and
  * the rest of a family comes when a slide needs it. The screens read every
- * face bundled, Latin Extended and italic too (`every`): a slide's Latin
+ * face bundled, the other alphabets and italic too (`every`): a slide's Latin
  * Extended letters, the Quote layout's Playfair italic or the stage's italic
  * lines were held back on the screens the first time each was shown, while
  * the face was read from disk, and came up after the rest of the slide
  * (17 Dec).
  */
-/** A letter from each subset bundled, Latin and Latin Extended (the unicode-ranges in theme/fonts.css). */
-export const EVERY_SUBSET = 'A\u0100'
+/** A letter from each subset bundled: Latin, Latin Extended, Cyrillic and Vietnamese (the unicode-ranges in theme/fonts.css). */
+export const EVERY_SUBSET = 'A\u0100\u0416\u1EA1'
 
 /** What is asked of `document.fonts.load` for each face to be read in: the font, and words in it. */
 export const slideFontLoads = (every = false): Array<{ font: string; text?: string }> =>
@@ -100,9 +101,9 @@ export const fontOptions = (installed: readonly string[] | null, chosen: string,
   const option = (f: string, label: string, group: string): SearchOption => ({ value: isChosen(f) ? chosen : f, label, group })
   const listed = BUNDLED_FONTS.some(isChosen) || here.some(isChosen)
   return [
-    ...(chosen && !listed ? [{ value: chosen, label: works(chosen) ? chosen : `${chosen} (not installed)` }] : []),
-    ...BUNDLED_FONTS.map((f) => option(f, f === 'Geist' ? 'Geist (default)' : f, 'Included')),
-    ...here.map((f) => option(f, f, 'On this computer'))
+    ...(chosen && !listed ? [{ value: chosen, label: works(chosen) ? chosen : tr('{font} (not installed)', { font: chosen }) }] : []),
+    ...BUNDLED_FONTS.map((f) => option(f, f === 'Geist' ? tr('{font} (default)', { font: f }) : f, tr('Included'))),
+    ...here.map((f) => option(f, f, tr('On this computer')))
   ]
 }
 

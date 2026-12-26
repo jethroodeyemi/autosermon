@@ -3,7 +3,9 @@
  * ProPresenter, the local server and sync, MIDI and hotkeys, the account,
  * updates and the app itself, navigation, and the assistant's own undo.
  */
+import { tr, trn } from '../../../../../shared/i18n'
 import { DEFAULT_HOTKEYS, makeId } from '@shared/defaults'
+import { folded, nameWords } from '@shared/words'
 import { clashName, hotkeyClash, isTypingChord, NEEDS_MODIFIER, normaliseChord, type KeyPlatform } from '@shared/keyClash'
 import type { AutoSermonDocKind, MidiAction, MidiBinding, Slide } from '@shared/types'
 import { newSlideTheme, themeNewSlides } from '@shared/theming'
@@ -12,7 +14,7 @@ import { POWERPOINT_IMPORTS, isPowerPointImport } from '@shared/import-files'
 import { DEVICE_INDEXES, INTERNAL_SETTINGS, SECRET_SETTINGS, SETTINGS_BY_ACTION, SETTINGS_GUIDE } from '../settings-guide'
 import { kindForFile } from '../../../formats'
 import { saidWhere, saidWhich } from '../said'
-import { andList, defaultTheme, link, openItem, q, remember, saveItem } from '../helpers'
+import { codeWord, andList, defaultTheme, link, openItem, q, remember, saveItem } from '../helpers'
 import * as R from '../resolve'
 import { anyValue, bool, id, int, list, nullable, object, oneOf, opt, str } from '../schema'
 import { restoreGroup } from '../undo'
@@ -107,10 +109,10 @@ export const checkSetting = (env: ActionEnv, path: string, raw: unknown): unknow
 // Scripture and AI notes layouts are themes since 1.0.14, exported as themes.
 const DOC_KINDS: AutoSermonDocKind[] = ['item', 'service', 'theme', 'template', 'schedule']
 
-const exportedFile = (env: ActionEnv, res: { canceled: boolean; path: string | null }, what: string, several = false) => {
-  if (res.canceled || !res.path) return { summary: `The ${what} ${several ? 'were' : 'was'} canceled` }
+const exportedFile = (env: ActionEnv, res: { canceled: boolean; path: string | null }) => {
+  if (res.canceled || !res.path) return { summary: tr('Export canceled') }
   env.scope.files.add(res.path)
-  return { summary: `Saved the ${what} to ${res.path}`, data: { path: res.path }, link: link('Show in folder', { kind: 'file', path: res.path }) }
+  return { summary: tr('Saved {path}', { path: res.path }), data: { path: res.path }, link: link(tr('Show in folder'), { kind: 'file', path: res.path }) }
 }
 
 const attachedFiles = (env: ActionEnv, refs: unknown): Array<{ name: string; path: string }> =>
@@ -131,14 +133,9 @@ const askWhereItGoes = async (env: ActionEnv, action: string, a: Record<string, 
   const given = a.itemId !== undefined || Object.prototype.hasOwnProperty.call(a, 'folderId')
   // A place in the call is the operator's when they spoke of one; one the model chose alone is not.
   if (given && (env.said === undefined || saidWhere(env.said, [...folders.map((f) => f.name), ...(await R.allItems(env)).map((i) => i.name)]))) return
-  const words = fileNames
-    .join(' ')
-    .replace(/\.[a-z0-9]+(?=\s|$)/gi, ' ')
-    .toLowerCase()
-    .split(/[^a-z0-9]+/)
-    .filter((w) => w.length > 2)
+  const words = nameWords(fileNames.join(' ').replace(/\.[a-z0-9]+(?=\s|$)/gi, ' '))
   const items = (await R.allItems(env)).filter((i) => i.slides.length > 0)
-  const named = items.filter((i) => words.some((w) => i.name.toLowerCase().includes(w)))
+  const named = items.filter((i) => words.some((w) => folded(i.name).includes(w)))
   const candidates = (named.length ? named : items.filter((i) => i.kind === 'presentation')).slice(0, 5)
   const what = fileNames.length ? andList(fileNames.map(q)) : 'what they pick'
   throw new NeedsAnswer(
@@ -172,7 +169,7 @@ export const systemActions: ActionSpec[] = [
     risk: 'change',
     runs: 'main',
     ipc: ['settings:patch'],
-    notes: 'path is a dotted key such as "ui.theme" or "bible.general.autoLiveKinds"; value is the new value (true, 12, "dark", ["verse"]). Secrets are refused: open their Settings page instead.',
+    notes: 'path is a dotted key such as "ui.theme", "appLanguage" (the language of the app itself: "system", "en", "es"…) or "bible.general.autoLiveKinds"; value is the new value (true, 12, "dark", ["verse"]). Secrets are refused: open their Settings page instead.',
     args: object({ path: str('Dotted settings key.'), value: anyValue('The new value.') }),
     async run(a, env) {
       const path = String(a.path).trim()
@@ -189,14 +186,14 @@ export const systemActions: ActionSpec[] = [
       const after = settingAt(env.ctx.settings(), path)
       const page = SETTINGS_GUIDE[path]?.page ?? path.split('.')[0]
       return {
-        summary: `Set ${path} to ${JSON.stringify(after)}`,
+        summary: tr('Set {path} to {value}', { path, value: JSON.stringify(after) }),
         data: { path, value: after, was: before },
         link:
           page === 'rail:props'
-            ? link('Props', { kind: 'rail', tab: 'props' })
+            ? link(tr('Props'), { kind: 'rail', tab: 'props' })
             : page === 'rail:messages'
-              ? link('Messages', { kind: 'rail', tab: 'messages' })
-              : link('Settings', { kind: 'settings', page: SETTINGS_PAGES.includes(page as never) ? page : 'account' })
+              ? link(tr('Messages'), { kind: 'rail', tab: 'messages' })
+              : link(tr('Settings'), { kind: 'settings', page: SETTINGS_PAGES.includes(page as never) ? page : 'account' })
       }
     }
   },
@@ -208,10 +205,10 @@ export const systemActions: ActionSpec[] = [
     runs: 'main',
     ipc: ['settings:clearSecret'],
     args: object({ provider: oneOf(['openai', 'anthropic', 'gemini', 'groq'], 'Which provider’s key.') }),
-    describeCall: async (a) => `Forget the stored ${String(a.provider)} key on this computer`,
+    describeCall: async (a) => tr('Forget the stored {name} key on this computer', { name: String(a.provider) }),
     async run(a, env) {
       await env.ctx.invoke('settings:clearSecret', a.provider as 'openai')
-      return { summary: `Forgot the ${String(a.provider)} key`, link: link('AI providers', { kind: 'settings', page: 'ai' }) }
+      return { summary: tr('Forgot the {provider} key', { provider: String(a.provider) }), link: link(tr('AI providers'), { kind: 'settings', page: 'ai' }) }
     }
   },
   {
@@ -225,7 +222,7 @@ export const systemActions: ActionSpec[] = [
     async run(a, env) {
       const res = await env.ctx.invoke('ai:testProvider', a.provider as 'openai')
       if (!res.ok) throw new ActionError(res.error ?? 'It did not answer.')
-      return { summary: `${String(a.provider)} answered with ${res.models} models` }
+      return { summary: tr('{provider} answered with {models} models', { provider: String(a.provider), models: res.models }) }
     }
   },
   {
@@ -236,11 +233,11 @@ export const systemActions: ActionSpec[] = [
     runs: 'main',
     ipc: ['settings:reset'],
     args: object({}),
-    describeCall: async () => 'Put every setting back to its default; the library, media and keys are kept',
+    describeCall: async () => tr('Put every setting back to its default; the library, media and keys are kept'),
     async run(_a, env) {
       remember(env, 'settings', '*', JSON.parse(JSON.stringify({ ...env.ctx.settings(), version: undefined, panels: undefined })))
       await env.ctx.invoke('settings:reset')
-      return { summary: 'Reset every setting to its default' }
+      return { summary: tr('Reset every setting to its default') }
     }
   },
   {
@@ -252,7 +249,7 @@ export const systemActions: ActionSpec[] = [
     ipc: ['settings:export'],
     args: object({}),
     async run(_a, env) {
-      return exportedFile(env, await env.ctx.invoke('settings:export'), 'settings export')
+      return exportedFile(env, await env.ctx.invoke('settings:export'))
     }
   },
   {
@@ -263,12 +260,12 @@ export const systemActions: ActionSpec[] = [
     runs: 'main',
     ipc: ['settings:import'],
     args: object({ attachmentId: opt(str('The attached settings file; the operator picks one when left out.')) }),
-    describeCall: async () => 'Replace the settings with the ones in the file',
+    describeCall: async () => tr('Replace the settings with the ones in the file'),
     async run(a, env) {
       const path = a.attachmentId ? R.attachment(env, a.attachmentId).path : undefined
       const res = await env.ctx.invoke('settings:import', path)
       if (!res.ok) throw new ActionError(res.error ?? 'The settings could not be imported.')
-      return { summary: 'Imported the settings' }
+      return { summary: tr('Imported the settings') }
     }
   },
 
@@ -283,7 +280,7 @@ export const systemActions: ActionSpec[] = [
     notes: 'The operator chooses where in the save dialog that opens.',
     args: object({ media: opt(bool('Include the media files (on unless false). Off still lists them, so a restore names any the other computer lacks.')) }),
     async run(a, env) {
-      return exportedFile(env, await env.ctx.invoke('doc:backup', { media: a.media !== false }), a.media === false ? 'backup without media' : 'backup')
+      return exportedFile(env, await env.ctx.invoke('doc:backup', { media: a.media !== false }))
     }
   },
   {
@@ -294,12 +291,12 @@ export const systemActions: ActionSpec[] = [
     runs: 'main',
     ipc: ['doc:restore'],
     args: object({ attachmentId: opt(str('The attached .asbak file; the operator picks one when left out.')) }),
-    describeCall: async () => 'Restore the backup: the library and settings are replaced by the ones in the file',
+    describeCall: async () => tr('Restore the backup: the library and settings are replaced by the ones in the file'),
     async run(a, env) {
       const path = a.attachmentId ? R.attachment(env, a.attachmentId).path : undefined
       const res = await env.ctx.invoke('doc:restore', path)
       if (!res.ok) throw new ActionError(res.error ?? 'The backup could not be restored.')
-      return { summary: 'Restored the backup' }
+      return { summary: tr('Restored the backup') }
     }
   },
   {
@@ -321,8 +318,7 @@ export const systemActions: ActionSpec[] = [
         else resolved.push((await R.schedule(env, ref)).id)
       }
       // Several items go one file each into the folder the operator picks, and the path is that folder.
-      const several = kind === 'item' && resolved.length > 1
-      return exportedFile(env, await env.ctx.invoke('doc:export', kind, resolved), several ? `${resolved.length} items` : `${kind} export`, several)
+      return exportedFile(env, await env.ctx.invoke('doc:export', kind, resolved))
     }
   },
   {
@@ -335,7 +331,7 @@ export const systemActions: ActionSpec[] = [
     args: object({ itemId: id('Item') }),
     async run(a, env) {
       const item = await R.item(env, a.itemId)
-      return exportedFile(env, await env.ctx.invoke('doc:exportSlideImages', item.id), 'slide pictures')
+      return exportedFile(env, await env.ctx.invoke('doc:exportSlideImages', item.id))
     }
   },
   {
@@ -377,7 +373,7 @@ export const systemActions: ActionSpec[] = [
           await env.ctx.invoke('library:deleteItem', made)
           await env.ctx.invoke('library:purgeDeleted', made)
         }
-        return { summary: `Added ${slides.length} imported slide${slides.length === 1 ? '' : 's'} to ${q(saved.name)}`, data: { itemId: saved.id, added: slides.length, total: saved.slides.length }, link: openItem(saved.id, target.slides.length) }
+        return { summary: trn(slides.length, 'Added {n} imported slide to {name}', 'Added {n} imported slides to {name}', { name: q(saved.name) }), data: { itemId: saved.id, added: slides.length, total: saved.slides.length }, link: openItem(saved.id, target.slides.length) }
       }
       for (const itemId of res.created.items) env.undo.remember({ kind: 'item', id: itemId, before: null })
       if (a.playlistId && res.created.items.length) {
@@ -391,7 +387,16 @@ export const systemActions: ActionSpec[] = [
         if (item) items.push({ itemId, name: item.name, slides: item.slides.length, folderId: item.folderId ?? null })
       }
       return {
-        summary: `Imported ${res.created.items.length} item${res.created.items.length === 1 ? '' : 's'}${folder ? ` into ${q(folder.name)}` : ''}${res.created.playlists.length ? `, ${res.created.playlists.length} playlist(s)` : ''}${res.created.themes.length ? `, ${res.created.themes.length} theme(s)` : ''}${res.created.schedules.length ? `, ${res.created.schedules.length} schedule(s)` : ''}`,
+        summary: [
+          folder
+            ? trn(res.created.items.length, 'Imported {n} item into {folder}', 'Imported {n} items into {folder}', { folder: q(folder.name) })
+            : trn(res.created.items.length, 'Imported {n} item', 'Imported {n} items'),
+          res.created.playlists.length ? trn(res.created.playlists.length, '{n} playlist', '{n} playlists') : '',
+          res.created.themes.length ? trn(res.created.themes.length, '{n} theme', '{n} themes') : '',
+          res.created.schedules.length ? trn(res.created.schedules.length, '{n} schedule', '{n} schedules') : ''
+        ]
+          .filter(Boolean)
+          .join(', '),
         data: { created: res.created, items },
         ...(res.created.items[0] ? { link: openItem(res.created.items[0]) } : {})
       }
@@ -408,7 +413,7 @@ export const systemActions: ActionSpec[] = [
     async run(a, env) {
       const res = await env.ctx.invoke('service:import', attachedPaths(env, a.attachmentIds), typeof a.linesPerSlide === 'number' ? { linesPerSlide: a.linesPerSlide } : undefined)
       if (!res.ok) throw new ActionError(res.warnings.join(' ') || 'The service could not be read from those documents.')
-      return { summary: `Built the service: ${res.created.items.length} items, ${res.created.schedules.length} schedule(s), ${res.created.playlists.length} playlist(s)`, data: { created: res.created, warnings: res.warnings } }
+      return { summary: tr('Built the service: {n} items, {n2} schedule(s), {n3} playlist(s)', { n: res.created.items.length, n2: res.created.schedules.length, n3: res.created.playlists.length }), data: { created: res.created, warnings: res.warnings } }
     }
   },
   {
@@ -437,7 +442,7 @@ export const systemActions: ActionSpec[] = [
         const before = await R.item(env, a.itemId)
         const theme = newSlideTheme(before.themeId, env.ctx.settings().ui.defaultThemeId, (id) => env.ctx.services.library?.getTheme(id))
         const saved = await saveItem(env, { ...before, slides: [...before.slides, ...themeNewSlides(slides as Slide[], theme)] }, before)
-        return { summary: `Added ${slides.length} slides to ${q(saved.name)}`, data: { itemId: saved.id }, link: openItem(saved.id) }
+        return { summary: tr('Added {n} slides to {name}', { n: slides.length, name: q(saved.name) }), data: { itemId: saved.id }, link: openItem(saved.id) }
       }
       const theme = defaultTheme(env)
       const now = Date.now()
@@ -446,7 +451,7 @@ export const systemActions: ActionSpec[] = [
         { id: makeId(), kind: 'presentation', name: typeof a.name === 'string' && a.name.trim() ? a.name.trim() : 'Imported text', color: '#8b9cf5', slides: themeNewSlides(slides, theme), tags: [], arrangement: null, folderId: a.folderId ? (await R.folder(env, a.folderId)).id : null, themeId: theme?.id ?? null, createdAt: now, updatedAt: now },
         null
       )
-      return { summary: `Made ${q(saved.name)} with ${slides.length} slides`, data: { itemId: saved.id }, link: openItem(saved.id) }
+      return { summary: tr('Made {name} with {n} slides', { name: q(saved.name), n: slides.length }), data: { itemId: saved.id }, link: openItem(saved.id) }
     }
   },
   {
@@ -459,9 +464,9 @@ export const systemActions: ActionSpec[] = [
     args: object({ path: opt(str('The workspace folder, as the operator typed it.')) }),
     async run(a, env) {
       const scan = typeof a.path === 'string' && a.path.trim() ? await env.ctx.invoke('propresenter:scan', a.path.trim()) : await env.ctx.invoke('propresenter:pickWorkspace')
-      if (!scan) return { summary: 'No folder was chosen' }
+      if (!scan) return { summary: tr('No folder was chosen') }
       if (!scan.ok) throw new ActionError(scan.reason ?? 'That folder is not a ProPresenter workspace.')
-      return { summary: `Found ${scan.libraries.length} libraries, ${scan.mediaFolders.length} media folders and ${scan.playlists.length} playlists`, data: { path: scan.path, libraries: scan.libraries, mediaFolders: scan.mediaFolders, playlists: scan.playlists } }
+      return { summary: tr('Found {n} libraries, {n2} media folders and {n3} playlists', { n: scan.libraries.length, n2: scan.mediaFolders.length, n3: scan.playlists.length }), data: { path: scan.path, libraries: scan.libraries, mediaFolders: scan.mediaFolders, playlists: scan.playlists } }
     }
   },
   {
@@ -525,7 +530,7 @@ export const systemActions: ActionSpec[] = [
     args: object({}),
     async run(_a, env) {
       await env.ctx.invoke('propresenter:cancelSync')
-      return { summary: 'Stopped the ProPresenter import' }
+      return { summary: tr('Stopped the ProPresenter import') }
     }
   },
 
@@ -543,7 +548,7 @@ export const systemActions: ActionSpec[] = [
       const s = await env.ctx.invoke('server:start')
       // A failed start is answered with the stopped status, not an error.
       if (!s.running) throw new ActionError(`The local server did not start: ${s.startError ?? `could not listen on port ${s.port}.`} The operator has seen this on screen.`)
-      return { summary: `Started the local server at ${s.url ?? `port ${s.port}`}`, data: { url: s.url, displayUrl: s.displayUrl, remoteUrl: s.remoteUrl, mediaUrl: s.mediaUrl }, link: link('Network', { kind: 'settings', page: 'network' }) }
+      return { summary: s.url ? tr('Started the local server at {url}', { url: s.url }) : tr('Started the local server at port {port}', { port: s.port }), data: { url: s.url, displayUrl: s.displayUrl, remoteUrl: s.remoteUrl, mediaUrl: s.mediaUrl }, link: link(tr('Network'), { kind: 'settings', page: 'network' }) }
     }
   },
   {
@@ -558,7 +563,7 @@ export const systemActions: ActionSpec[] = [
       const web = (await env.ctx.invoke('settings:get')).display.web.enabled
       if (web) await env.ctx.invoke('settings:patch', { display: { web: { enabled: false } } })
       await env.ctx.invoke('server:stop')
-      return { summary: web ? 'Stopped the local server and switched the web display off' : 'Stopped the local server' }
+      return { summary: web ? tr('Stopped the local server and switched the web display off') : tr('Stopped the local server') }
     }
   },
   {
@@ -575,7 +580,7 @@ export const systemActions: ActionSpec[] = [
       const url = ({ display: s.displayUrl, remote: s.remoteUrl, media: s.mediaUrl, api: s.apiUrl, server: s.url } as Record<string, string | null>)[String(a.which)]
       if (!url) throw new ActionError(`There is no ${String(a.which)} link right now.`)
       await env.ctx.invoke('system:clipboardWrite', url)
-      return { summary: `Copied ${url}`, data: { url } }
+      return { summary: tr('Copied {url}', { url }), data: { url } }
     }
   },
   {
@@ -601,7 +606,7 @@ export const systemActions: ActionSpec[] = [
       }
       remember(env, 'settings', 'network.sync', { network: { syncMode: n.syncMode, syncPeers: n.syncPeers } })
       await env.ctx.invoke('settings:patch', { network: { syncMode: a.mode as never, ...(peers ? { syncPeers: peers } : {}) } })
-      return { summary: `Sync is ${String(a.mode)}`, link: link('Network', { kind: 'settings', page: 'network' }) }
+      return { summary: tr('Sync is {mode}', { mode: codeWord(a.mode) }), link: link(tr('Network'), { kind: 'settings', page: 'network' }) }
     }
   },
 
@@ -624,7 +629,7 @@ export const systemActions: ActionSpec[] = [
       const made: MidiBinding = { id: makeId(), kind: a.kind as 'note' | 'cc', channel: typeof a.channel === 'number' ? a.channel : 0, number: Number(a.number), action: a.action as MidiAction }
       remember(env, 'settings', 'midi.bindings', { midi: { bindings } })
       await env.ctx.invoke('settings:patch', { midi: { bindings: [...bindings, made] } })
-      return { summary: `MIDI ${made.kind} ${made.number} now does ${made.action}`, data: { bindingId: made.id }, link: link('MIDI', { kind: 'settings', page: 'midi' }) }
+      return { summary: tr('MIDI {kind} {number} now does {action}', { kind: made.kind, number: made.number, action: made.action }), data: { bindingId: made.id }, link: link('MIDI', { kind: 'settings', page: 'midi' }) }
     }
   },
   {
@@ -637,14 +642,14 @@ export const systemActions: ActionSpec[] = [
     args: object({ bindingId: str('Binding id from read scope "midi".') }),
     loses(a, env) {
       const binding = env.ctx.settings().midi.bindings.find((b) => b.id === a.bindingId)
-      return binding ? [`Remove the MIDI binding: ${binding.kind} ${binding.number} → ${binding.action}`] : []
+      return binding ? [tr('Remove the MIDI binding: {binding} → {action}', { binding: `${binding.kind} ${binding.number}`, action: binding.action })] : []
     },
     async run(a, env) {
       const bindings = env.ctx.settings().midi.bindings
       if (!bindings.some((b) => b.id === a.bindingId)) throw new ActionError(`There is no MIDI binding ${String(a.bindingId)}.`)
       remember(env, 'settings', 'midi.bindings', { midi: { bindings } })
       await env.ctx.invoke('settings:patch', { midi: { bindings: bindings.filter((b) => b.id !== a.bindingId) } })
-      return { summary: 'Removed the MIDI binding' }
+      return { summary: tr('Removed the MIDI binding') }
     }
   },
   {
@@ -683,7 +688,7 @@ export const systemActions: ActionSpec[] = [
       }
       remember(env, 'settings', `hotkeys.${action}`, { hotkeys: { [action]: current } })
       await env.ctx.invoke('settings:patch', { hotkeys: { [action]: next } })
-      return { summary: `${action} is ${next.enabled && next.key ? next.key : 'off'}`, link: link('Hotkeys', { kind: 'settings', page: 'hotkeys' }) }
+      return { summary: next.enabled && next.key ? tr('{action} is {key}', { action, key: next.key }) : tr('{action} is off', { action }), link: link(tr('Hotkeys'), { kind: 'settings', page: 'hotkeys' }) }
     }
   },
 
@@ -706,10 +711,10 @@ export const systemActions: ActionSpec[] = [
     runs: 'main',
     ipc: ['account:signOut'],
     args: object({}),
-    describeCall: async () => 'Sign this computer out of the AutoSermon account (AutoSermon Cloud stops until it signs in again)',
+    describeCall: async () => tr('Sign this computer out of the AutoSermon account (AutoSermon Cloud stops until it signs in again)'),
     async run(_a, env) {
       await env.ctx.invoke('account:signOut')
-      return { summary: 'Signed this computer out' }
+      return { summary: tr('Signed this computer out') }
     }
   },
   {
@@ -723,7 +728,7 @@ export const systemActions: ActionSpec[] = [
     args: object({}),
     async run(_a, env) {
       const s = await env.ctx.invoke('account:refresh')
-      return { summary: s.signedIn ? `Signed in as ${s.email ?? 'the account'} on ${s.plan}` : 'Not signed in', data: { signedIn: s.signedIn, plan: s.plan, active: s.active, usage: s.usage } }
+      return { summary: s.signedIn ? s.email ? tr('Signed in as {email} on {plan}', { email: s.email, plan: s.plan }) : tr('Signed in on {plan}', { plan: s.plan }) : tr('Not signed in'), data: { signedIn: s.signedIn, plan: s.plan, active: s.active, usage: s.usage } }
     }
   },
   {
@@ -736,7 +741,7 @@ export const systemActions: ActionSpec[] = [
     args: object({ page: opt(oneOf(['overview', 'billing', 'download'], 'Which page.')) }),
     async run(a, env) {
       await env.ctx.invoke('account:openWorkspace', (a.page as 'overview' | 'billing' | 'download' | undefined) ?? 'overview')
-      return { summary: `Opened the workspace${a.page ? ` (${String(a.page)})` : ''} in the browser` }
+      return { summary: tr('Opened the workspace in the browser') }
     }
   },
   {
@@ -750,7 +755,7 @@ export const systemActions: ActionSpec[] = [
     async run(_a, env) {
       const { url } = await env.ctx.invoke('account:billingPortal')
       await env.ctx.invoke('app:openExternal', url)
-      return { summary: 'Opened the billing portal in the browser' }
+      return { summary: tr('Opened the billing portal in the browser') }
     }
   },
   {
@@ -764,7 +769,7 @@ export const systemActions: ActionSpec[] = [
     async run(a, env) {
       const { url } = await env.ctx.invoke('account:checkout', String(a.plan))
       await env.ctx.invoke('app:openExternal', url)
-      return { summary: `Opened checkout for ${String(a.plan)} in the browser`, data: { note: 'Nothing is bought until the operator pays in the browser.' } }
+      return { summary: tr('Opened checkout for {plan} in the browser', { plan: String(a.plan) }), data: { note: 'Nothing is bought until the operator pays in the browser.' } }
     }
   },
   {
@@ -779,7 +784,7 @@ export const systemActions: ActionSpec[] = [
       const was = env.ctx.settings().account.deviceName
       remember(env, 'settings', 'account.deviceName', { account: { deviceName: was } })
       const res = await env.ctx.invoke('account:renameDevice', String(a.name))
-      return { summary: `Renamed this computer ${q(res.name)}${res.synced ? '' : ' (the workspace will hear next time)'}` }
+      return { summary: tr('Renamed this computer {name}', { name: q(res.name) }) }
     }
   },
 
@@ -794,7 +799,7 @@ export const systemActions: ActionSpec[] = [
     args: object({}),
     async run(_a, env) {
       await env.ctx.invoke('app:checkUpdates')
-      return { summary: 'Checked for updates', data: { note: 'The result arrives in read scope "updates" a moment later.' } }
+      return { summary: tr('Checked for updates'), data: { note: 'The result arrives in read scope "updates" a moment later.' } }
     }
   },
   {
@@ -807,7 +812,7 @@ export const systemActions: ActionSpec[] = [
     args: object({}),
     async run(_a, env) {
       await env.ctx.invoke('app:downloadUpdate')
-      return { summary: 'Started downloading the update' }
+      return { summary: tr('Started downloading the update') }
     }
   },
   {
@@ -819,10 +824,10 @@ export const systemActions: ActionSpec[] = [
     runs: 'main',
     ipc: ['app:installUpdate'],
     args: object({}),
-    describeCall: async () => 'Install the update now: AutoSermon closes and restarts',
+    describeCall: async () => tr('Install the update now: AutoSermon closes and restarts'),
     async run(_a, env) {
       await env.ctx.invoke('app:installUpdate')
-      return { summary: 'Installing the update' }
+      return { summary: tr('Installing the update') }
     }
   },
   {
@@ -834,10 +839,10 @@ export const systemActions: ActionSpec[] = [
     runs: 'main',
     ipc: ['app:relaunch'],
     args: object({}),
-    describeCall: async () => 'Restart AutoSermon now',
+    describeCall: async () => tr('Restart AutoSermon now'),
     async run(_a, env) {
       await env.ctx.invoke('app:relaunch')
-      return { summary: 'Restarting AutoSermon' }
+      return { summary: tr('Restarting AutoSermon') }
     }
   },
   {
@@ -849,10 +854,10 @@ export const systemActions: ActionSpec[] = [
     runs: 'main',
     ipc: ['app:quit'],
     args: object({}),
-    describeCall: async () => 'Quit AutoSermon now',
+    describeCall: async () => tr('Quit AutoSermon now'),
     async run(_a, env) {
       await env.ctx.invoke('app:quit')
-      return { summary: 'Quitting AutoSermon' }
+      return { summary: tr('Quitting AutoSermon') }
     }
   },
   {
@@ -865,7 +870,7 @@ export const systemActions: ActionSpec[] = [
     args: object({ op: oneOf(['minimize', 'maximize'], 'What to do.') }),
     async run(a, env) {
       await env.ctx.invoke(a.op === 'minimize' ? 'window:minimize' : 'window:maximize')
-      return { summary: a.op === 'minimize' ? 'Minimized the window' : 'Maximized the window' }
+      return { summary: a.op === 'minimize' ? tr('Minimized the window') : tr('Maximized the window') }
     }
   },
   {
@@ -880,7 +885,7 @@ export const systemActions: ActionSpec[] = [
       const url = String(a.url).trim()
       if (!/^https?:\/\/[^\s]+$/i.test(url)) throw new ActionError('Only http and https addresses can be opened.')
       await env.ctx.invoke('app:openExternal', url)
-      return { summary: `Opened ${url} in the browser` }
+      return { summary: tr('Opened {url} in the browser', { url }) }
     }
   },
   {
@@ -896,7 +901,7 @@ export const systemActions: ActionSpec[] = [
       const path = info.paths[String(a.which)]
       if (!path) throw new ActionError(`There is no ${String(a.which)} folder.`)
       await env.ctx.invoke('app:openPath', path)
-      return { summary: `Opened the ${String(a.which)} folder` }
+      return { summary: tr('Opened the folder') }
     }
   },
   {
@@ -911,7 +916,7 @@ export const systemActions: ActionSpec[] = [
       const path = String(a.path)
       if (!env.scope.files.has(path)) throw new ActionError('Only files saved in this conversation can be shown.')
       await env.ctx.invoke('app:showItemInFolder', path)
-      return { summary: `Showed ${path} in its folder` }
+      return { summary: tr('Showed {path} in its folder', { path }) }
     }
   },
   {
@@ -924,7 +929,7 @@ export const systemActions: ActionSpec[] = [
     args: object({ what: oneOf(['microphone', 'camera'], 'Which.') }),
     async run(a, env) {
       const state = await env.ctx.invoke('system:requestPermission', a.what as 'microphone' | 'camera')
-      return { summary: `${String(a.what)} permission: ${state[a.what as 'microphone' | 'camera']}`, data: state as unknown as Record<string, unknown> }
+      return { summary: a.what === 'camera' ? tr('Camera permission: {state}', { state: codeWord(state.camera) }) : tr('Microphone permission: {state}', { state: codeWord(state.microphone) }), data: state as unknown as Record<string, unknown> }
     }
   },
   {
@@ -937,7 +942,7 @@ export const systemActions: ActionSpec[] = [
     args: object({ text: str('The words.') }),
     async run(a, env) {
       await env.ctx.invoke('system:clipboardWrite', String(a.text))
-      return { summary: 'Copied to the clipboard' }
+      return { summary: tr('Copied to the clipboard') }
     }
   },
 
@@ -958,7 +963,7 @@ export const systemActions: ActionSpec[] = [
     risk: 'read',
     runs: 'renderer',
     store: ['setSettingsPage'],
-    notes: 'Pages: account, version (named General: the pages shown, setup, updates), transcription (speech, microphone, requests from the room, how long transcripts are kept), bible (tabs Detection, AI notes, General, Translations), ai, display (named Outputs: Screens, Web display), inputs (Video, Audio), themes (Slides, Props, Messages, Stage), songs, recovery, templates, integrations (Services, ProPresenter import), live (Switcher, Recording, Streaming, Automatic switching), network, midi, hotkeys.',
+    notes: 'Pages: account, version (named General: the language of the app, the pages shown, setup, updates), transcription (speech, microphone, requests from the room, how long transcripts are kept), bible (tabs Detection, AI notes, General, Translations), ai, display (named Outputs: Screens, Web display), inputs (Video, Audio), themes (Slides, Props, Messages, Stage), songs, recovery, templates, integrations (Services, ProPresenter import), live (Switcher, Recording, Streaming, Automatic switching), network, midi, hotkeys.',
     args: object({ page: oneOf(SETTINGS_PAGES, 'Which page.'), tab: opt(str('Tab on that page.')) })
   },
   {
@@ -1169,14 +1174,14 @@ export const systemActions: ActionSpec[] = [
       const report = await restoreGroup(env.ctx, group)
       // What was changed since, kept or could not be put back is said; the rest is as it was.
       const left: string[] = []
-      if (report.changed.length) left.push(`kept your changes to ${andList(report.changed)}`)
-      if (report.inUse.length) left.push(`kept ${andList(report.inUse)}, which ${report.inUse.length === 1 ? 'is' : 'are'} in use`)
-      if (report.failed.length) left.push(`could not put back ${andList(report.failed)}`)
+      if (report.changed.length) left.push(tr('kept your changes to {names}', { names: andList(report.changed) }))
+      if (report.inUse.length) left.push(trn(report.inUse.length, 'kept {names}, which is in use', 'kept {names}, which are in use', { names: andList(report.inUse) }))
+      if (report.failed.length) left.push(tr('could not put back {names}', { names: andList(report.failed) }))
       const summary = !left.length
-        ? `Undid: ${group.label}`
+        ? tr('Undid: {what}', { what: group.label })
         : report.restored.length
-          ? `Undid: ${group.label}, but ${left.join(' and ')}`
-          : `Nothing undone: ${left.join(' and ')}`
+          ? tr('Undid: {what}, but {rest}', { what: group.label, rest: andList(left) })
+          : tr('Nothing undone: {rest}', { rest: andList(left) })
       return {
         summary,
         data: {

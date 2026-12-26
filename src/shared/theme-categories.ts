@@ -16,6 +16,7 @@
  *
  * Pure: both processes read it, and the tests.
  */
+import { tr } from './i18n'
 import type { Id, Theme, ThemeCategory } from './types'
 
 /** Where the themes that ship are, unless filed elsewhere. */
@@ -32,10 +33,10 @@ export const CATEGORY_NAME_MAX = 60
 
 /** The categories that ship, in the order a new library lists them. */
 export const builtInCategories = (now = Date.now()): ThemeCategory[] => [
-  { id: SYSTEM_CATEGORY_ID, name: 'System', system: true, createdAt: now, updatedAt: now },
-  { id: MY_THEMES_CATEGORY_ID, name: 'My themes', system: true, createdAt: now, updatedAt: now },
-  { id: SCRIPTURE_CATEGORY_ID, name: 'Scripture', createdAt: now, updatedAt: now },
-  { id: NOTES_CATEGORY_ID, name: 'AI notes', createdAt: now, updatedAt: now }
+  { id: SYSTEM_CATEGORY_ID, name: tr('System'), system: true, createdAt: now, updatedAt: now },
+  { id: MY_THEMES_CATEGORY_ID, name: tr('My themes'), system: true, createdAt: now, updatedAt: now },
+  { id: SCRIPTURE_CATEGORY_ID, name: tr('Scripture'), createdAt: now, updatedAt: now },
+  { id: NOTES_CATEGORY_ID, name: tr('AI notes'), createdAt: now, updatedAt: now }
 ]
 
 /** The two that cannot go: every theme falls back to one of them. */
@@ -83,7 +84,7 @@ export const cleanCategoryName = (raw: unknown): string =>
 
 /** A name not yet taken among the categories: "Christmas", then "Christmas 2". */
 export const freeCategoryName = (categories: readonly Pick<ThemeCategory, 'name'>[], wanted: string): string => {
-  const base = cleanCategoryName(wanted) || 'New category'
+  const base = cleanCategoryName(wanted) || tr('New category')
   const taken = new Set(categories.map((c) => c.name.toLowerCase()))
   if (!taken.has(base.toLowerCase())) return base
   for (let n = 2; ; n++) if (!taken.has(`${base} ${n}`.toLowerCase())) return `${base} ${n}`

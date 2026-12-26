@@ -110,6 +110,7 @@
   line-height: 1.35;
   color: var(--fg);
   text-wrap: balance;
+  white-space: pre-line;
 }
 .verseRef {
   font-family: var(--font-mono);

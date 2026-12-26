@@ -12,6 +12,7 @@
  * What is on Program and Preview is not kept: a service begins on its lead
  * camera, not on whatever was up when the last one ended.
  */
+import { tr } from '../../../shared/i18n'
 import {
   APP_SOUND,
   KEY_COUNT,
@@ -87,6 +88,15 @@ interface PlayerRun {
 
 const clamp = (n: number, lo: number, hi: number): number => Math.min(hi, Math.max(lo, n))
 const isNumber = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v)
+
+/** Said of a part this switcher does not have, by its number when it was given one. */
+const NO_SUCH = {
+  'media player': (number: number | null) => (number === null ? tr('There is no media player.') : tr('There is no media player {number}.', { number })),
+  key: (number: number | null) => (number === null ? tr('There is no key.') : tr('There is no key {number}.', { number })),
+  'downstream key': (number: number | null) => (number === null ? tr('There is no downstream key.') : tr('There is no downstream key {number}.', { number })),
+  color: (number: number | null) => (number === null ? tr('There is no color.') : tr('There is no color {number}.', { number })),
+  box: (number: number | null) => (number === null ? tr('There is no box.') : tr('There is no box {number}.', { number }))
+}
 
 export class SoftSwitcher {
   private panel: SwitcherPanel = defaultPanel()
@@ -263,7 +273,7 @@ export class SoftSwitcher {
 
   /** Preview to air: at once, or with the transition. */
   take(how: 'cut' | 'transition'): void {
-    if (this.next.background && !this.preview) throw new Error('Nothing is on Preview.')
+    if (this.next.background && !this.preview) throw new Error(tr('Nothing is on Preview.'))
     if (how === 'cut') return this.previewing && !this.run ? this.host.changed() : this.finish()
     // Auto while it runs does nothing more; one the fader bar holds goes on from there.
     if (this.run?.clock) return
@@ -417,7 +427,7 @@ export class SoftSwitcher {
     if (command.media !== undefined || command.loop !== undefined) {
       const was = this.panel.players[i]
       const assetId = command.media === undefined ? was.assetId : command.media
-      if (assetId !== null && (typeof assetId !== 'string' || !this.host.media(assetId))) throw new Error('That file is not in the media library.')
+      if (assetId !== null && (typeof assetId !== 'string' || !this.host.media(assetId))) throw new Error(tr('That file is not in the media library.'))
       const loop = typeof command.loop === 'boolean' ? command.loop : was.loop
       this.set({ ...this.panel, players: this.panel.players.map((p, n) => (n === i ? { assetId, loop } : p)) })
       if (assetId !== was.assetId) {
@@ -434,13 +444,13 @@ export class SoftSwitcher {
 
   /* --------------------------------------------------------- commands */
 
-  private index(n: unknown, count: number, what: string): number {
-    if (!Number.isInteger(n) || (n as number) < 0 || (n as number) >= count) throw new Error(`There is no ${what} ${isNumber(n) ? n + 1 : ''}`.trim() + '.')
+  private index(n: unknown, count: number, what: keyof typeof NO_SUCH): number {
+    if (!Number.isInteger(n) || (n as number) < 0 || (n as number) >= count) throw new Error(NO_SUCH[what](isNumber(n) ? n + 1 : null))
     return n as number
   }
 
   private source(key: unknown): StreamSourceKey {
-    if (!this.has(key)) throw new Error('That is not a source on the switcher.')
+    if (!this.has(key)) throw new Error(tr('That is not a source on the switcher.'))
     return key
   }
 
@@ -466,7 +476,7 @@ export class SoftSwitcher {
         this.set({ ...p, rates: { ...p.rates, fade: this.ms(c.ms) } })
         break
       case 'style': {
-        if (!SWITCHER_STYLES.some((x) => x.id === c.style)) throw new Error('That is not a transition the switcher has.')
+        if (!SWITCHER_STYLES.some((x) => x.id === c.style)) throw new Error(tr('That is not a transition the switcher has.'))
         this.set({
           ...p,
           style: c.style,
@@ -549,7 +559,7 @@ export class SoftSwitcher {
         break
       case 'audio': {
         const id = typeof c.channel === 'string' ? c.channel : ''
-        if (id !== APP_SOUND && !/^media:[12]$/.test(id) && !this.audio.some((a) => a.id === id)) throw new Error('That is not a sound on the switcher.')
+        if (id !== APP_SOUND && !/^media:[12]$/.test(id) && !this.audio.some((a) => a.id === id)) throw new Error(tr('That is not a sound on the switcher.'))
         const was = p.audio.channels[id] ?? channelDefault(id, this.video)
         this.set({ ...p, audio: { ...p.audio, channels: { ...p.audio.channels, [id]: channelWith(was, c) } } })
         break
@@ -574,7 +584,7 @@ export class SoftSwitcher {
         break
       }
       default:
-        throw new Error('The switcher has no such control.')
+        throw new Error(tr('The switcher has no such control.'))
     }
     this.host.changed()
   }
@@ -592,7 +602,7 @@ export class SoftSwitcher {
   private pip(c: Extract<SwitcherCommand, { kind: 'pip' }>): void {
     const key = this.panel.keys[0]
     const place = c.position ? PIP_POSITIONS.find((x) => x.id === c.position)?.place : undefined
-    if (c.position && !place) throw new Error('That is not a place for the picture.')
+    if (c.position && !place) throw new Error(tr('That is not a place for the picture.'))
     // The first camera not already filling the screen, until one is chosen.
     const fill = key.fill ?? this.sources.find((s) => s.kind === 'input' && s.key !== this.program)?.key ?? (this.program === 'slides' ? null : 'slides')
     this.setKey(0, { type: 'dve', fill, ...(place ? { dve: place } : {}) })

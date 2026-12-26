@@ -6,6 +6,7 @@
  * They are the video input's own (Settings → Inputs), so the screens, the
  * previews and the stream show the same picture. Pure: the tests read it here.
  */
+import { fixed } from '@shared/units'
 import type { CameraControl, CameraControlId } from '../../../shared/switcher'
 import type { VideoInput, VideoInputCamera, VideoInputPicture } from '../../../shared/types'
 import { FRAMING_ZOOM_MAX, framingOf } from '../../../shared/framing'
@@ -35,7 +36,7 @@ export const inputControls = (input: VideoInput, reported: readonly CameraContro
   const { zoom } = framingOf(input)
   return [
     ...LEVELS.map((id): CameraControl => ({ id, value: picture[id], text: levelText(picture[id]), auto: null })),
-    { id: 'zoom', value: (zoom - 1) / (FRAMING_ZOOM_MAX - 1), text: `${zoom.toFixed(1)}×`, auto: null },
+    { id: 'zoom', value: (zoom - 1) / (FRAMING_ZOOM_MAX - 1), text: `${fixed(zoom, 1)}×`, auto: null },
     ...reported.filter((c) => isOwn(c.id))
   ]
 }

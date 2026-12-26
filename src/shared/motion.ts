@@ -32,6 +32,7 @@ import type {
   MotionStep,
   TextLayer
 } from './types'
+import { graphemes, lineUnits } from './typesetting'
 
 export type { LayerMotion, LookMove, MotionChange, MotionEase, MotionEffect, MotionLoop, MotionLoopEffect, MotionOrder, MotionPieces, MotionSide, MotionStep }
 
@@ -223,15 +224,11 @@ export const stepVars = (step: MotionStep, scale: number): Record<string, string
  * A text box's words as pieces and the gaps between them. Pieces move; the
  * gaps — spaces and line ends — stay put, so the words wrap as they would
  * standing still. Letters come grouped in their words, so a word never
- * breaks between two of its letters.
+ * breaks between two of its letters. Chinese and Japanese have no spaces: a
+ * verse of theirs was one word, which came in whole and never wrapped, so it
+ * is cut as its lines may break (typesetting.ts).
  */
 export type TextPiece = { kind: 'gap'; text: string; at: number } | { kind: 'piece'; text: string; at: number; letters?: Array<{ text: string; at: number }> }
-
-const graphemes = (word: string): string[] => {
-  const Seg = (Intl as unknown as { Segmenter?: new (l?: string, o?: { granularity: string }) => { segment: (s: string) => Iterable<{ segment: string }> } }).Segmenter
-  if (Seg) return Array.from(new Seg(undefined, { granularity: 'grapheme' }).segment(word), (s) => s.segment)
-  return Array.from(word)
-}
 
 export function splitPieces(text: string, pieces: Exclude<MotionPieces, 'box'>): TextPiece[] {
   const out: TextPiece[] = []
@@ -247,18 +244,24 @@ export function splitPieces(text: string, pieces: Exclude<MotionPieces, 'box'>):
   let at = 0
   for (const part of text.split(/(\s+)/)) {
     if (part === '') continue
-    if (/^\s+$/.test(part)) out.push({ kind: 'gap', text: part, at })
-    else if (pieces === 'word') out.push({ kind: 'piece', text: part, at })
-    else {
-      let k = at
-      const letters = graphemes(part).map((g) => {
-        const l = { text: g, at: k }
-        k += g.length
-        return l
-      })
-      out.push({ kind: 'piece', text: part, at, letters })
+    if (/^\s+$/.test(part)) {
+      out.push({ kind: 'gap', text: part, at })
+      at += part.length
+      continue
     }
-    at += part.length
+    for (const unit of lineUnits(part, pieces === 'letter')) {
+      if (pieces === 'word') out.push({ kind: 'piece', text: unit, at })
+      else {
+        let k = at
+        const letters = graphemes(unit).map((g) => {
+          const l = { text: g, at: k }
+          k += g.length
+          return l
+        })
+        out.push({ kind: 'piece', text: unit, at, letters })
+      }
+      at += unit.length
+    }
   }
   return out
 }

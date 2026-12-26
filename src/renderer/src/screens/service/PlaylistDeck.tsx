@@ -20,6 +20,7 @@
  * always drawn, wherever it is scrolled, so its cards are there to click,
  * focus and follow.
  */
+import { tr } from '@shared/i18n'
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { Id, Playlist, ServiceItem } from '@shared/types'
 import { CANVAS } from '@shared/defaults'
@@ -231,8 +232,8 @@ const DeckSectionView: React.FC<DeckSectionProps> = ({
           icon
           variant="subtle"
           size="xs"
-          title="New slide"
-          aria-label="New slide"
+          title={tr('New slide')}
+          aria-label={tr('New slide')}
           onClick={(e) => {
             e.stopPropagation()
             newSlide()
@@ -244,8 +245,8 @@ const DeckSectionView: React.FC<DeckSectionProps> = ({
           icon
           variant="subtle"
           size="xs"
-          title="Presentation options"
-          aria-label="Presentation options"
+          title={tr('Presentation options')}
+          aria-label={tr('Presentation options')}
           onClick={(e) => {
             e.stopPropagation()
             h.onItemMenu(entry, item, e)
@@ -280,13 +281,13 @@ const DeckSectionView: React.FC<DeckSectionProps> = ({
       ) : (
         // An empty item says so; the open one offers what the deck of one item does, on the same line.
         <div className={s.sectionEmpty}>
-          No slides yet
+          {tr('No slides yet')}
           {open && (
             <>
               <Button variant="primary" onClick={newSlide}>
-                New slide
+                {tr('New slide')}
               </Button>
-              <Button onClick={(e) => h.onAddContent(entry, item, e)}>+ Add content</Button>
+              <Button onClick={(e) => h.onAddContent(entry, item, e)}>{tr('+ Add content')}</Button>
             </>
           )}
         </div>
@@ -759,9 +760,9 @@ const PlaylistDeckView: React.FC<PlaylistDeckProps> = ({
       {sections.length === 0 ? (
         <Empty dashed>
           <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 12 }}>
-            <p style={{ margin: 0 }}>No matching slides</p>
+            <p style={{ margin: 0 }}>{tr('No matching slides')}</p>
             <Button size="md" onClick={onClearFilter}>
-              Clear filter
+              {tr('Clear filter')}
             </Button>
           </div>
         </Empty>

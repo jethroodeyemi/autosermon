@@ -7,6 +7,8 @@
  * Every key works on whichever switcher the page is on, and what a switcher
  * does not have is not there: an ATEM Mini has one key, this computer two.
  */
+import { tr, trn, trx } from '@shared/i18n'
+import { fixed } from '@shared/units'
 import React, { useMemo, useState } from 'react'
 import {
   APP_SOUND,
@@ -24,7 +26,7 @@ import type { StreamSourceKey } from '@shared/types'
 import { ChevronIcon, cx } from '@/components/ui'
 import { FaderBar, Key, type Lamp } from './controls'
 import { MoveIcon, PatternIcon, PipIcon, UpIcon } from './icons'
-import { LiveContext, laidOut, nameOf, useLive, type PaletteId } from './live'
+import { LiveContext, inName, laidOut, nameOf, useLive, type PaletteId } from './live'
 import { useRecording, useStreaming } from './output'
 import css from './live.module.css'
 
@@ -56,6 +58,12 @@ const Group: React.FC<React.PropsWithChildren<{ title: string; opens?: PaletteId
   )
 }
 
+/*
+ * What is printed on the keys (On, Off, AFV, CUT, FTB) is English in every
+ * language, as on every ATEM's panel. Their names for a screen reader, the
+ * tooltips and the names of the groups are in the app's.
+ */
+
 /* ------------------------------------------------------- along the top */
 
 /** A microphone, or the headphones: on, off, up and down. */
@@ -74,13 +82,13 @@ const SoundGroup: React.FC<{ title: string; name: string; on: boolean | null; on
       <Key lamp={on ? 'red' : null} disabled={none || undefined} title={name} onClick={() => onSet(true)}>
         On
       </Key>
-      <Key repeat disabled={none || undefined} aria-label={`${name} louder`} title={`${name} louder`} onClick={() => step(DB_STEP)}>
+      <Key repeat disabled={none || undefined} aria-label={tr('{name} louder', { name })} title={tr('{name} louder', { name })} onClick={() => step(DB_STEP)}>
         <UpIcon />
       </Key>
       <Key lamp={on === false ? 'white' : null} disabled={none || undefined} title={name} onClick={() => onSet(false)}>
         Off
       </Key>
-      <Key repeat disabled={none || undefined} aria-label={`${name} quieter`} title={`${name} quieter`} onClick={() => step(-DB_STEP)}>
+      <Key repeat disabled={none || undefined} aria-label={tr('{name} quieter', { name })} title={tr('{name} quieter', { name })} onClick={() => step(-DB_STEP)}>
         <UpIcon down />
       </Key>
     </Group>
@@ -114,7 +122,7 @@ const useDestinations = (): Destination[] => {
           ...at,
           id: `key${i + 1}:${t.id}`,
           label: `K${i + 1} ${i < 2 ? SHORT_TYPE[t.id] : ''}`.trim(),
-          title: `Key ${i + 1} ${t.label}`.trim(),
+          title: t.label ? tr('Key {n} {type}', { n: i + 1, type: t.label }) : tr('Key {n}', { n: i + 1 }),
           source: k.type === t.id ? k.fill : null,
           choose: (fill) => act({ kind: 'key', key: i, set: { type: t.id, fill } })
         })
@@ -124,11 +132,11 @@ const useDestinations = (): Destination[] => {
       out.push({ id: `dsk${i + 1}`, label: `DSK${i + 1}`, title: `DSK ${i + 1}`, palette: `dsk${i + 1}`, source: k.fill, sources, choose: (fill) => act({ kind: 'dsk', dsk: i, set: { fill } }) })
     )
     const t = view.transition
-    out.push({ id: 'dip', label: 'Dip', title: 'Dip source', palette: 'transition', source: t.dip, sources, choose: (source) => act({ kind: 'dip', source }) })
+    out.push({ id: 'dip', label: 'Dip', title: tr('Dip source'), palette: 'transition', source: t.dip, sources, choose: (source) => act({ kind: 'dip', source }) })
     out.push({
       id: 'wipe',
       label: 'Wipe',
-      title: 'Wipe border source',
+      title: tr('Wipe border source'),
       palette: 'transition',
       source: t.wipe.borderSource,
       sources,
@@ -138,7 +146,7 @@ const useDestinations = (): Destination[] => {
       out.push({
         id: 'sting',
         label: 'Sting',
-        title: 'Sting player',
+        title: tr('Sting player'),
         palette: 'transition',
         source: view.players[t.sting.player]?.source ?? null,
         sources: sources.filter((s) => view.players.some((p) => p.source === s.key)),
@@ -168,7 +176,7 @@ const SelectBus: React.FC<{ inputs: readonly SwitcherSource[]; others: readonly 
     </Key>
   )
   return (
-    <Group title="Select bus" className={css.bus}>
+    <Group title={tr('Select bus')} className={css.bus}>
       <div className={css.busKeys} style={{ gridTemplateColumns: `repeat(${columns}, minmax(0, 1fr))` }}>
         {Array.from({ length: Math.max(POSITIONS, inputs.length) }, (_, i) => pick(inputs[i], String(i + 1)))}
         {others.map((s) => pick(s, s.short))}
@@ -194,11 +202,22 @@ const SelectBus: React.FC<{ inputs: readonly SwitcherSource[]; others: readonly 
 }
 
 /** On above Off, for a key, a DSK, the recording and the stream. */
-const OnOff: React.FC<{ title: string; opens: PaletteId; on: boolean; words?: [string, string]; busy?: boolean; free?: boolean; onSet: (on: boolean) => void }> = ({
+const OnOff: React.FC<{
+  title: string
+  opens: PaletteId
+  on: boolean
+  words?: [string, string]
+  /** What the two are called, for a screen reader. */
+  names: [string, string]
+  busy?: boolean
+  free?: boolean
+  onSet: (on: boolean) => void
+}> = ({
   title,
   opens,
   on,
   words = ['On', 'Off'],
+  names,
   busy,
   free,
   onSet
@@ -207,10 +226,10 @@ const OnOff: React.FC<{ title: string; opens: PaletteId; on: boolean; words?: [s
   const disabled = busy || (free ? false : undefined)
   return (
     <Group title={title} opens={opens} className={css.onOff}>
-      <Key lamp={on ? 'red' : null} disabled={disabled} aria-label={`${title} ${words[0]}`} onClick={() => onSet(true)}>
+      <Key lamp={on ? 'red' : null} disabled={disabled} aria-label={names[0]} onClick={() => onSet(true)}>
         {words[0]}
       </Key>
-      <Key lamp={on ? null : 'white'} disabled={disabled} aria-label={`${title} ${words[1]}`} onClick={() => onSet(false)}>
+      <Key lamp={on ? null : 'white'} disabled={disabled} aria-label={names[1]} onClick={() => onSet(false)}>
         {words[1]}
       </Key>
     </Group>
@@ -219,11 +238,12 @@ const OnOff: React.FC<{ title: string; opens: PaletteId; on: boolean; words?: [s
 
 /* --------------------------------------------------- above each input */
 
-const CAMERA_KEYS: ReadonlyArray<{ id: CameraControlId; label: string; short?: string; title: string }> = [
-  { id: 'gain', label: 'Gain', title: 'Gain' },
-  { id: 'focus', label: 'Focus', short: 'Foc', title: 'Focus' },
-  { id: 'black', label: 'Black', short: 'Blk', title: 'Black level' },
-  { id: 'shutter', label: 'Shut', title: 'Shutter' }
+/** `now` is what it is called beside its value. */
+const CAMERA_KEYS: ReadonlyArray<{ id: CameraControlId; label: string; short?: string; title: string; now: string }> = [
+  { id: 'gain', label: 'Gain', get title() { return tr('Gain') }, get now() { return tr('Gain') } },
+  { id: 'focus', label: 'Focus', short: 'Foc', get title() { return tr('Focus') }, get now() { return tr('Focus') } },
+  { id: 'black', label: 'Black', short: 'Blk', get title() { return tr('Black level') }, get now() { return tr('Black') } },
+  { id: 'shutter', label: 'Shut', get title() { return tr('Shutter') }, get now() { return tr('Shutter') } }
 ]
 
 /** A word on a key, and its short form for a narrow one. */
@@ -244,9 +264,11 @@ const CameraColumn: React.FC<{ source: SwitcherSource | undefined; control: Came
   const step = (by: number): void => {
     if (source) act({ kind: 'camera', source: source.key, control, step: by })
   }
-  const name = (what: string): string => `${source?.long ?? 'No input'} ${what.toLowerCase()}`
+  const camera = source?.long ?? tr('No input')
+  const name = (what: string): string => `${camera} ${inName(what)}`
+  const value = now ? `${name(CAMERA_KEYS.find((k) => k.id === control)?.now ?? control)}: ${now.text}` : undefined
   return (
-    <div className={css.column} role="group" aria-label={source ? `${source.long} camera` : 'No camera'}>
+    <div className={css.column} role="group" aria-label={source ? tr('{source} camera', { source: source.long }) : tr('No camera')}>
       {CAMERA_KEYS.map((k) => (
         <Key
           key={k.id}
@@ -262,10 +284,10 @@ const CameraColumn: React.FC<{ source: SwitcherSource | undefined; control: Came
           <Word long={k.label} short={k.short} />
         </Key>
       ))}
-      <Key repeat disabled={!now || undefined} aria-label={name('up')} title={now ? `${name(control)}: ${now.text}` : undefined} onClick={() => step(1)}>
+      <Key repeat disabled={!now || undefined} aria-label={tr('{source} up', { source: camera })} title={value} onClick={() => step(1)}>
         <UpIcon />
       </Key>
-      <Key repeat disabled={!now || undefined} aria-label={name('down')} title={now ? `${name(control)}: ${now.text}` : undefined} onClick={() => step(-1)}>
+      <Key repeat disabled={!now || undefined} aria-label={tr('{source} down', { source: camera })} title={value} onClick={() => step(-1)}>
         <UpIcon down />
       </Key>
     </div>
@@ -275,8 +297,8 @@ const CameraColumn: React.FC<{ source: SwitcherSource | undefined; control: Came
 const AudioColumn: React.FC<{ source: SwitcherSource | undefined; channel: AudioChannel | undefined }> = ({ source, channel }) => {
   const { act } = useLive()
   const none = !channel || undefined
-  const name = source?.long ?? 'No input'
-  const title = channel ? `${name}: ${channel.name}` : source ? `${name}: no audio input` : undefined
+  const name = source?.long ?? tr('No input')
+  const title = channel ? `${name}: ${channel.name}` : source ? tr('{source}: no audio input', { source: name }) : undefined
   const set = (change: { mix?: AudioChannel['mix']; gainDb?: number }): void => {
     if (channel) act({ kind: 'audio', channel: channel.id, ...change })
   }
@@ -284,11 +306,11 @@ const AudioColumn: React.FC<{ source: SwitcherSource | undefined; channel: Audio
     if (channel) set({ gainDb: Math.min(GAIN_DB.max, Math.max(GAIN_DB.min, channel.gainDb + by)) })
   }
   return (
-    <div className={css.column} role="group" aria-label={`${name} audio`}>
+    <div className={css.column} role="group" aria-label={tr('{name} audio', { name })}>
       <Key lamp={channel?.mix === 'afv' ? 'white' : null} disabled={none} title={title} onClick={() => set({ mix: 'afv' })}>
         AFV
       </Key>
-      <Key disabled={none} aria-label={`${name} level reset`} title={title} onClick={() => set({ gainDb: 0 })}>
+      <Key disabled={none} aria-label={tr('{name} level reset', { name })} title={title} onClick={() => set({ gainDb: 0 })}>
         <Word long="Reset" short="Rst" />
       </Key>
       <Key lamp={channel?.mix === 'on' ? 'red' : null} disabled={none} title={title} onClick={() => set({ mix: 'on' })}>
@@ -297,10 +319,10 @@ const AudioColumn: React.FC<{ source: SwitcherSource | undefined; channel: Audio
       <Key lamp={channel?.mix === 'off' ? 'white' : null} disabled={none} title={title} onClick={() => set({ mix: 'off' })}>
         Off
       </Key>
-      <Key repeat disabled={none} aria-label={`${name} louder`} title={title} onClick={() => step(DB_STEP)}>
+      <Key repeat disabled={none} aria-label={tr('{name} louder', { name })} title={title} onClick={() => step(DB_STEP)}>
         <UpIcon />
       </Key>
-      <Key repeat disabled={none} aria-label={`${name} quieter`} title={title} onClick={() => step(-DB_STEP)}>
+      <Key repeat disabled={none} aria-label={tr('{name} quieter', { name })} title={title} onClick={() => step(-DB_STEP)}>
         <UpIcon down />
       </Key>
     </div>
@@ -316,11 +338,11 @@ const PictureInPicture: React.FC = () => {
   const on = key.onAir && key.type === 'dve'
   const at = pipPositionOf(key)
   return (
-    <Group title="Picture in picture" opens="key1">
-      <Key lamp={on ? 'red' : null} aria-label="Picture in picture on" onClick={() => act({ kind: 'pip', on: true })}>
+    <Group title={tr('Picture in picture')} opens="key1">
+      <Key lamp={on ? 'red' : null} aria-label={tr('Picture in picture on')} onClick={() => act({ kind: 'pip', on: true })}>
         On
       </Key>
-      <Key lamp={on ? null : 'white'} aria-label="Picture in picture off" onClick={() => act({ kind: 'pip', on: false })}>
+      <Key lamp={on ? null : 'white'} aria-label={tr('Picture in picture off')} onClick={() => act({ kind: 'pip', on: false })}>
         Off
       </Key>
       {PIP_POSITIONS.map((p) => (
@@ -339,7 +361,7 @@ const NEAR_MS = 25
 const Macros: React.FC = () => {
   const { view, act } = useLive()
   return (
-    <Group title="Macro" opens="macros">
+    <Group title={tr('Macro')} opens="macros">
       {Array.from({ length: MACRO_KEYS }, (_, i) => {
         const m = view.macros[i]
         return (
@@ -355,21 +377,24 @@ const Macros: React.FC = () => {
 const Durations: React.FC = () => {
   const { view, act } = useLive()
   return (
-    <Group title="Duration" opens="transition">
+    <Group title={tr('Duration')} opens="transition">
       {DURATIONS.map((ms) => (
-        <Key key={ms} lamp={Math.abs(view.transition.rateMs - ms) <= NEAR_MS ? 'white' : null} aria-label={ms === 1000 ? '1 second' : `${ms / 1000} seconds`} onClick={() => act({ kind: 'rate', ms })}>
-          {(ms / 1000).toFixed(1)}
+        <Key key={ms} lamp={Math.abs(view.transition.rateMs - ms) <= NEAR_MS ? 'white' : null} aria-label={trn(ms / 1000, '{n} second', '{n} seconds')} onClick={() => act({ kind: 'rate', ms })}>
+          {fixed(ms / 1000, 1)}
         </Key>
       ))}
     </Group>
   )
 }
 
+/** The two effects with a word on their key rather than a picture. */
+const EFFECT_CAPS: Record<string, string> = { mix: 'Mix', dip: 'Dip' }
+
 const Effects: React.FC = () => {
   const { view, act } = useLive()
   const t = view.transition
   return (
-    <Group title="Effect" opens="transition">
+    <Group title={tr('Effect')} opens="transition">
       {EFFECTS.map((e) => {
         const on = t.style === e.style && (e.pattern === undefined || t.wipe.pattern === e.pattern) && (e.move === undefined || t.dve?.move === e.move)
         return (
@@ -382,7 +407,7 @@ const Effects: React.FC = () => {
             title={e.label}
             onClick={() => act({ kind: 'style', style: e.style, pattern: e.pattern, move: e.move })}
           >
-            {e.move ? <MoveIcon move={e.move} /> : e.pattern ? <PatternIcon pattern={e.pattern} /> : e.label}
+            {e.move ? <MoveIcon move={e.move} /> : e.pattern ? <PatternIcon pattern={e.pattern} /> : (EFFECT_CAPS[e.id] ?? e.label)}
           </Key>
         )
       })}
@@ -409,9 +434,9 @@ const VideoOut: React.FC = () => {
   const several = view.outs.length > 1
   return (
     <Group
-      title={several ? `Video out ${at + 1}` : 'Video out'}
+      title={several ? tr('Video out {n}', { n: at + 1 }) : tr('Video out')}
       opens="outputs"
-      next={several ? { title: 'Next output', go: () => setChosen((at + 1) % view.outs.length) } : undefined}
+      next={several ? { title: tr('Next output'), go: () => setChosen((at + 1) % view.outs.length) } : undefined}
     >
       {keys.map((s, i) => (
         <Key
@@ -452,7 +477,7 @@ const BusRow: React.FC<{
       lamp={lamp(s.key)}
       className={cx(className, suggestion?.source === s.key && css.suggested)}
       title={suggestion?.source === s.key ? `${s.long}: ${suggestion.reason}` : s.long}
-      aria-label={`${bus === 'program' ? 'Program' : 'Preview'} ${s.long}`}
+      aria-label={bus === 'program' ? tr('Program {source}', { source: s.long }) : tr('Preview {source}', { source: s.long })}
       onClick={() => press(s.key)}
     >
       {label}
@@ -472,7 +497,7 @@ const BusRow: React.FC<{
         return s ? (
           key(s, label, css.big)
         ) : (
-          <Key key={i} className={cx(css.big, css.empty)} title="Add a camera" disabled={view.kind === 'atem' || undefined} onClick={onEmpty}>
+          <Key key={i} className={cx(css.big, css.empty)} title={tr('Add a camera')} disabled={view.kind === 'atem' || undefined} onClick={onEmpty}>
             {label}
           </Key>
         )
@@ -519,8 +544,8 @@ const Keys: React.FC<PanelProps> = ({ onEmpty, onRecord, onStream }) => {
     return (
       <SoundGroup
         key={`mic${i}`}
-        title={`Mic ${i + 1}`}
-        name={c?.name ?? `Mic ${i + 1}`}
+        title={tr('Mic {n}', { n: i + 1 })}
+        name={c?.name ?? tr('Mic {n}', { n: i + 1 })}
         on={c ? c.mix !== 'off' : null}
         gainDb={c?.gainDb ?? 0}
         onSet={(on) => c && act({ kind: 'audio', channel: c.id, mix: on ? 'on' : 'off' })}
@@ -535,8 +560,8 @@ const Keys: React.FC<PanelProps> = ({ onEmpty, onRecord, onStream }) => {
         {mic(0)}
         {mics.length > 1 && mic(1)}
         <SoundGroup
-          title="Phones"
-          name="Headphones"
+          title={tr('Phones')}
+          name={tr('Headphones')}
           on={phones ? phones.on : null}
           gainDb={phones?.gainDb ?? 0}
           onSet={(on) => act({ kind: 'headphones', on })}
@@ -546,8 +571,9 @@ const Keys: React.FC<PanelProps> = ({ onEmpty, onRecord, onStream }) => {
         {view.keys.map((k, i) => (
           <OnOff
             key={`key${i}`}
-            title={`Key ${i + 1}`}
-            opens={`key${i + 1}`}
+            title={tr('Key {n}', { n: i + 1 })}
+            names={[tr('Key {n} On', { n: i + 1 }), tr('Key {n} Off', { n: i + 1 })]}
+            opens={`key${i + 1}` as PaletteId}
             on={k.onAir}
             onSet={(on) => (on && !k.fill ? show(`key${i + 1}`) : act({ kind: 'keyOnAir', key: i, on }))}
           />
@@ -556,13 +582,14 @@ const Keys: React.FC<PanelProps> = ({ onEmpty, onRecord, onStream }) => {
           <OnOff
             key={`dsk${i}`}
             title={`DSK ${i + 1}`}
-            opens={`dsk${i + 1}`}
+            names={[tr('DSK {n} On', { n: i + 1 }), tr('DSK {n} Off', { n: i + 1 })]}
+            opens={`dsk${i + 1}` as PaletteId}
             on={k.onAir}
             onSet={(on) => (on && !k.fill ? show(`dsk${i + 1}`) : act({ kind: 'dskOnAir', dsk: i, on }))}
           />
         ))}
-        <OnOff title="Record" opens="recording" free words={['Rec', 'Stop']} on={recording.on} busy={recording.busy} onSet={onRecord} />
-        <OnOff title="Stream" opens="streaming" free words={['On air', 'Off']} on={streaming.on} busy={streaming.busy} onSet={onStream} />
+        <OnOff title={trx('key', 'Record')} opens="recording" free words={['Rec', 'Stop']} names={[tr('Record Rec'), tr('Record Stop')]} on={recording.on} busy={recording.busy} onSet={onRecord} />
+        <OnOff title={trx('key', 'Stream')} opens="streaming" free words={['On air', 'Off']} names={[tr('Stream On air'), tr('Stream Off')]} on={streaming.on} busy={streaming.busy} onSet={onStream} />
       </div>
       <div className={css.deck} style={{ gridTemplateColumns: columns }}>
         <button type="button" className={cx(css.busName, css.rowName)} onMouseDown={(e) => e.preventDefault()} onClick={() => show('camera')}>
@@ -602,8 +629,8 @@ const Keys: React.FC<PanelProps> = ({ onEmpty, onRecord, onStream }) => {
             data-action="ftb"
             lamp={view.fade.black || view.fade.active ? 'red' : null}
             className={cx(css.take, (view.fade.black || view.fade.active) && css.blink)}
-            title="Fade to black"
-            aria-label="Fade to black"
+            title={tr('Fade to black')}
+            aria-label={tr('Fade to black')}
             onClick={() => act({ kind: 'fadeToBlack' })}
           >
             FTB

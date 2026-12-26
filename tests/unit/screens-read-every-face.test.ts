@@ -10,7 +10,8 @@
  * the stage's first italic line came up without their words for the moment
  * the face took to read: of the 18 faces bundled, 13 were left to the first
  * slide that needed them. The screens and the livestream's picture now read
- * all 18 in; the operator's window still reads Latin only.
+ * every one in, Cyrillic and Vietnamese too since 25 Dec; the operator's
+ * window still reads Latin only.
  *
  * `document.fonts.load` is answered here as the browser answers it: for each
  * letter of the words given (a space when none are), the face of that family
@@ -88,7 +89,7 @@ afterEach(() => {
 describe('the fonts the windows read in as they open', () => {
   it('reads every bundled face in on the screens', async () => {
     const all = faces()
-    expect(all).toHaveLength(18)
+    expect(all).toHaveLength(36)
     const loaded = new Set((await preloaded({ every: true })).map((f) => f.file))
     const missing = all.filter((f) => !loaded.has(f.file)).map((f) => f.file)
     expect(missing).toEqual([])
@@ -98,7 +99,7 @@ describe('the fonts the windows read in as they open', () => {
     const loaded = await preloaded()
     expect(loaded.map((f) => f.file).sort()).toEqual(
       faces()
-        .filter((f) => f.style === 'normal' && !f.file.includes('latin-ext'))
+        .filter((f) => f.style === 'normal' && f.file.endsWith('-latin.woff2'))
         .map((f) => f.file)
         .sort()
     )

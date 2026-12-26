@@ -5,6 +5,7 @@
  * Recording captures the next chord, rejects a chord already in use, and writes
  * straight through to settings.
  */
+import { tr } from '@shared/i18n'
 import React, { useEffect, useState } from 'react'
 import type { Settings } from '@shared/types'
 import { DEFAULT_HOTKEYS } from '@shared/defaults'
@@ -15,7 +16,9 @@ import c from '../settings.module.css'
 import { clashName, hotkeyClash, isTypingChord, NEEDS_MODIFIER } from '@shared/keyClash'
 import { chordFromEvent, isMac, keyLabel, keyPlatform } from '@/lib/chord'
 import { useKeyCapture } from '@/lib/keyCapture'
-import { SPOKEN_REFERENCES, VOICE_COMMANDS } from '@/lib/voiceCommands'
+import { spokenReferences, voiceCommands } from '@/lib/voiceCommands'
+import { sermonLanguage } from '@shared/languages'
+import { spokenExamples } from '@shared/spoken-examples'
 
 /** Stored in the hotkey map so it persists with everything else. */
 const VOICE_KEY = 'voiceSlideControl'
@@ -27,39 +30,32 @@ const VOICE_KEY = 'voiceSlideControl'
  * stops a timer nor starts the next session, which is Next session.
  */
 const LABELS: Record<string, { label: string; desc?: string }> = {
-  toggleAutoTrigger: { label: 'Auto live on / off' },
-  toggleTranscription: { label: 'Start / stop transcription' },
-  toggleRecording: { label: 'Start / stop recording', desc: 'Video and audio together' },
-  clearOutput: { label: 'Clear output' },
-  clearSlideLayer: { label: 'Clear slide layer' },
-  clearMediaLayer: { label: 'Clear media layer' },
-  clearPropsLayer: { label: 'Clear props' },
-  clearMessagesLayer: { label: 'Clear messages' },
-  clearVideoInputLayer: { label: 'Clear video input' },
-  clearAudioLayer: { label: 'Clear audio' },
-  stageGoNext: { label: 'Next session' },
-  toggleStageTimer: { label: 'Start / pause timer' },
-  quickTimer: { label: 'Quick timer' },
-  quickImport: { label: 'Import text' },
-  slideSearch: { label: 'Slide search' },
-  openAssistant: { label: 'Open AI assistant' },
-  nextSlide: { label: 'Next slide' },
-  prevSlide: { label: 'Previous slide' },
-  openSettings: { label: 'Settings' }
+  toggleAutoTrigger: { get label() { return tr('Auto live on / off') } },
+  toggleTranscription: { get label() { return tr('Start / stop transcription') } },
+  toggleRecording: { get label() { return tr('Start / stop recording') }, get desc() { return tr('Video and audio together') } },
+  clearOutput: { get label() { return tr('Clear output') } },
+  clearSlideLayer: { get label() { return tr('Clear slide layer') } },
+  clearMediaLayer: { get label() { return tr('Clear media layer') } },
+  clearPropsLayer: { get label() { return tr('Clear props') } },
+  clearMessagesLayer: { get label() { return tr('Clear messages') } },
+  clearVideoInputLayer: { get label() { return tr('Clear video input') } },
+  clearAudioLayer: { get label() { return tr('Clear audio') } },
+  stageGoNext: { get label() { return tr('Next session') } },
+  toggleStageTimer: { get label() { return tr('Start / pause timer') } },
+  quickTimer: { get label() { return tr('Quick timer') } },
+  quickImport: { get label() { return tr('Import text') } },
+  slideSearch: { get label() { return tr('Slide search') } },
+  openAssistant: { get label() { return tr('Open AI assistant') } },
+  nextSlide: { get label() { return tr('Next slide') } },
+  prevSlide: { get label() { return tr('Previous slide') } },
+  openSettings: { get label() { return tr('Settings') } }
 }
 
 const humanise = (id: string): string =>
   id.replace(/([A-Z])/g, ' $1').replace(/^./, (m) => m.toUpperCase())
 
 /** "Mod+Shift+K" reads as ⇧⌘K on a Mac, as every other hint there does, and "Ctrl + Shift + K" everywhere else. */
-export const formatChord = (chord: string): string =>
-  isMac
-    ? keyLabel(chord, true)
-    : chord
-        .split('+')
-        .map((part) => (part === 'Mod' ? 'Ctrl' : part))
-        .join(' + ')
-
+export const formatChord = (chord: string): string => (isMac ? keyLabel(chord) : chord.split('+').map((part) => keyLabel(part)).join(' + '))
 
 export const labelOf = (id: string): string => LABELS[id]?.label ?? humanise(id)
 
@@ -70,10 +66,12 @@ export const labelOf = (id: string): string => LABELS[id]?.label ?? humanise(id)
  */
 export function keyProblem(id: string, chord: string, settings: Pick<Settings, 'hotkeys' | 'songs'>): string | null {
   if (NEEDS_MODIFIER.includes(id) && isTypingChord(chord)) {
-    return `${labelOf(id)} needs ${isMac ? '⌘ or ⌥' : 'Ctrl or Alt'}, or a function key.`
+    return isMac
+      ? tr('{action} needs ⌘ or ⌥, or a function key.', { action: labelOf(id) })
+      : tr('{action} needs Ctrl or Alt, or a function key.', { action: labelOf(id) })
   }
   const clash = hotkeyClash(id, chord, settings, keyPlatform)
-  return clash ? `${formatChord(chord)} is already used by ${clashName(clash, labelOf)}.` : null
+  return clash ? tr('{key} is already used by {name}.', { key: formatChord(chord), name: clashName(clash, labelOf) }) : null
 }
 
 export const HotkeysPage: React.FC = () => {
@@ -114,6 +112,7 @@ export const HotkeysPage: React.FC = () => {
 
   const ids = Object.keys(hotkeys).filter((id) => id !== VOICE_KEY)
   const voice = hotkeys[VOICE_KEY]?.enabled ?? false
+  const said = spokenExamples(settings ? sermonLanguage(settings) : 'en')
 
   const setEnabled = (id: string, enabled: boolean): void => {
     // Turning one on gives its key back, so it is checked as a new key is.
@@ -131,14 +130,14 @@ export const HotkeysPage: React.FC = () => {
         id="hotkeys"
         actions={
           <Button onClick={() => setResetOpen(true)}>
-            Reset to defaults
+            {tr('Reset to defaults')}
           </Button>
         }
       />
       <Stack>
-        <Card title="Global">
+        <Card title={tr('Global')}>
           {ids.length === 0 ? (
-            <NoteRow>No shortcuts</NoteRow>
+            <NoteRow>{tr('No shortcuts')}</NoteRow>
           ) : (
             ids.map((id) => {
               const binding = hotkeys[id]
@@ -150,23 +149,23 @@ export const HotkeysPage: React.FC = () => {
                     {meta.desc ? <span className={c.listSub}>{meta.desc}</span> : null}
                   </span>
                   {arming === id ? (
-                    <span className={`${c.keyCap} ${c.keyCapArmed}`}>Press keys…</span>
+                    <span className={`${c.keyCap} ${c.keyCapArmed}`}>{tr('Press keys…')}</span>
                   ) : (
                     <Kbd>{formatChord(binding.key)}</Kbd>
                   )}
                   <Button
                     size="sm"
                     variant={arming === id ? 'primary' : 'subtle'}
-                    title={arming === id ? 'Press Esc to cancel' : 'Record a new shortcut'}
+                    title={arming === id ? tr('Press Esc to cancel') : tr('Record a new shortcut')}
                     onClick={() => setArming(arming === id ? null : id)}
                   >
-                    {arming === id ? 'Cancel' : 'Set'}
+                    {arming === id ? tr('Cancel') : tr('Set')}
                   </Button>
                   <input
                     type="checkbox"
                     checked={binding.enabled}
-                    title={`Enable ${meta.label}`}
-                    aria-label={`Enable ${meta.label}`}
+                    title={tr('Enable {label}', { label: meta.label })}
+                    aria-label={tr('Enable {label}', { label: meta.label })}
                     onChange={(e) => setEnabled(id, e.target.checked)}
                   />
                 </div>
@@ -181,17 +180,17 @@ export const HotkeysPage: React.FC = () => {
           reference said aloud works without it, and that is verse
           detection, not a command.
         */}
-        <Card title="Voice commands" desc="Available while transcribing">
-          <InfoRow label={SPOKEN_REFERENCES[0]} value={SPOKEN_REFERENCES[1]} />
+        <Card title={tr('Voice commands')} desc={tr('Available while transcribing')}>
+          <InfoRow label={spokenReferences(said)[0]} value={spokenReferences(said)[1]} />
           <SwitchRow
-            label="Screen commands"
+            label={tr('Screen commands')}
             checked={voice}
             onChange={(enabled) =>
               void patchSettings({ hotkeys: { ...hotkeys, [VOICE_KEY]: { key: '', enabled } } })
             }
           />
           <div className={voice ? undefined : c.disabledBlock} aria-disabled={!voice}>
-            {VOICE_COMMANDS.map(([label, value]) => (
+            {voiceCommands(said).map(([label, value]) => (
               <InfoRow key={label} label={label} value={value} />
             ))}
           </div>
@@ -200,11 +199,11 @@ export const HotkeysPage: React.FC = () => {
 
       <ConfirmDialog
         open={resetOpen}
-        title="Reset all shortcuts?"
-        confirmLabel="Reset"
+        title={tr('Reset all shortcuts?')}
+        confirmLabel={tr('Reset')}
         onConfirm={() => {
           void patchSettings({ hotkeys: { ...DEFAULT_HOTKEYS, [VOICE_KEY]: { key: '', enabled: voice } } })
-          push('success', 'Shortcuts reset.')
+          push('success', tr('Shortcuts reset.'))
         }}
         onClose={() => setResetOpen(false)}
       />

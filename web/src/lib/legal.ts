@@ -21,7 +21,7 @@
 export const CONTACT = 'hello@autosermon.app'
 
 /** Reviewed whenever the behaviour it describes changes. */
-export const LEGAL_UPDATED = '7 December 2026'
+export const LEGAL_UPDATED = '25 December 2026'
 
 export interface LegalSection {
   heading: string
@@ -66,7 +66,7 @@ export const PRIVACY: LegalDoc = {
       ],
       points: [
         'A random id the app made on its first run. It is the same installation id a signed-in computer is listed by, and it is not made from anything about you or the machine.',
-        'The app version, the operating system and processor type, and whether it was installed from our website or the Microsoft Store.',
+        'The app version, the operating system and processor type, and whether it was installed from our website or an app store.',
         'Whether someone is signed in on it, but not who.',
         'The country the check-in came from, looked up from the connection’s address when it arrives, in DB-IP’s country database (IP Geolocation by DB-IP, db-ip.com). The IP address is not stored.'
       ],
@@ -80,7 +80,7 @@ export const PRIVACY: LegalDoc = {
         'Error reports are off unless you turn them on in Settings → Account → Error reports. While they are on, a copy that hits an error sends us a report within the hour. A report holds exactly this:'
       ],
       points: [
-        'The same random id the daily check-in carries, the app version, the operating system and processor type, and whether it was installed from our website or the Microsoft Store.',
+        'The same random id the daily check-in carries, the app version, the operating system and processor type, and whether it was installed from our website or an app store.',
         'For each error: the error message, where in the app it happened (the main program, one of its windows, the speech engine), how many times it happened, and when it was first and last seen.',
         'The places in AutoSermon’s own code the error passed through, as file names and line numbers.'
       ],
@@ -159,7 +159,8 @@ export const PRIVACY: LegalDoc = {
         'On 30 September 2026 this notice added what is kept when a church buys a Bible translation, and how long.',
         'On 1 October 2026 the app began a daily anonymous check-in, so the copies in use can be counted whether or not anyone signs in. The notice now says what it holds, why, how long it is kept and how to turn it off (see The daily check-in).',
         'On 3 October 2026 the app began streaming and switching cameras. This notice now says where a stream goes, that the stream key is kept like an API key, and that automatic switching set to Online sends camera stills to the AI provider in use.',
-        'On 7 December 2026 the app gained error reports, off unless you turn them on. The notice now says what a report holds and how long it is kept (see Error reports). The country of a check-in is now looked up from the connection’s address, because the service hosting the site does not pass the country on; the address is still not stored.'
+        'On 7 December 2026 the app gained error reports, off unless you turn them on. The notice now says what a report holds and how long it is kept (see Error reports). The country of a check-in is now looked up from the connection’s address, because the service hosting the site does not pass the country on; the address is still not stored.',
+        'On 25 December 2026 the check-in’s and the error report’s “Microsoft Store” became “an app store”, because the app is also coming to the Mac App Store.'
       ]
     }
   ]

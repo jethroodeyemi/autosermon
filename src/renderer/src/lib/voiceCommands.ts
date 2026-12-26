@@ -4,15 +4,21 @@
  * every one waits for that switch; the Hotkeys page and the shortcut sheet
  * both list them from here.
  */
-export const VOICE_COMMANDS: ReadonlyArray<readonly [label: string, said: string]> = [
-  ['Verse navigation', '“next verse” · “previous verse” · “next chapter”'],
-  ['Verse jumps', '“go to verse 5” · “jump to verse 16”'],
-  ['Slides', '“next slide” · “previous slide”'],
-  ['Screen', '“clear screen”']
+import { tr } from '@shared/i18n'
+import type { SpokenExamples } from '@shared/spoken-examples'
+
+const quoted = (...said: string[]): string => said.map((text) => tr('“{text}”', { text })).join(' · ')
+
+/** `said` is in the sermon's language (shared/spoken-examples.ts): it is what the app listens for. */
+export const voiceCommands = (said: SpokenExamples): ReadonlyArray<readonly [label: string, said: string]> => [
+  [tr('Verse navigation'), quoted(said.nextVerse, said.previousVerse, said.nextChapter)],
+  [tr('Verse jumps'), quoted(said.goToVerse, said.jumpToVerse)],
+  [tr('Slides'), quoted(said.nextSlide, said.previousSlide)],
+  [tr('Screen'), quoted(said.clearScreen)]
 ]
 
 /** Said aloud, a reference is found by verse detection and needs no switch. */
-export const SPOKEN_REFERENCES: readonly [label: string, said: string] = [
-  'Bible references',
-  '“John 3:16” · “Romans chapter 8 verse 28”'
+export const spokenReferences = (said: SpokenExamples): readonly [label: string, said: string] => [
+  tr('Bible references'),
+  quoted(said.reference, said.referenceInWords)
 ]

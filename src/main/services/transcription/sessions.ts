@@ -6,6 +6,9 @@
  * disk. Retention follows `settings.transcription.keepHistory` / `historyDays`:
  * applied at startup, when either changes, and once an hour.
  */
+import { tr, trn, trx, appLocale } from '../../../shared/i18n'
+import { shownRef } from '../../../shared/book-name'
+import { wordCount } from '../../../shared/words'
 import { dialog } from 'electron'
 import fs from 'node:fs/promises'
 import path from 'node:path'
@@ -92,26 +95,26 @@ export const toSummary = (session: TranscriptSession): string => {
     ? Math.max(1, Math.round((session.endedAt - session.startedAt) / 60_000))
     : null
 
-  const out: string[] = [`# ${session.title}`, '', started.toLocaleString()]
-  if (minutes) out.push(`${minutes} minute${minutes === 1 ? '' : 's'}`)
+  const out: string[] = [`# ${session.title}`, '', started.toLocaleString(appLocale())]
+  if (minutes) out.push(trn(minutes, '{n} minute', '{n} minutes'))
   out.push('')
 
   const points = session.notes.filter((n) => n.type === 'point' || n.type === 'summary')
   if (points.length) {
-    out.push('## Outline', '')
+    out.push(`## ${tr('Outline')}`, '')
     for (const note of points) out.push(`- ${note.text.trim()}`)
     out.push('')
   }
 
   const quotes = session.notes.filter((n) => n.type === 'quote')
   if (quotes.length) {
-    out.push('## Quotes', '')
+    out.push(`## ${tr('Quotes')}`, '')
     for (const note of quotes) out.push(`> ${note.text.trim()}`, '')
   }
 
   const applications = session.notes.filter((n) => n.type === 'application')
   if (applications.length) {
-    out.push('## Application', '')
+    out.push(`## ${trx('sermon notes', 'Application')}`, '')
     for (const note of applications) out.push(`- ${note.text.trim()}`)
     out.push('')
   }
@@ -124,16 +127,16 @@ export const toSummary = (session: TranscriptSession): string => {
     return true
   })
   if (scripture.length) {
-    out.push('## Scripture', '')
+    out.push(`## ${tr('Scripture')}`, '')
     for (const hit of scripture) {
       const text = hit.verses.map((v) => v.text).join(' ').replace(/\s+/g, ' ').trim()
-      out.push(`### ${hit.ref}`, '')
+      out.push(`### ${shownRef(hit.ref, hit.verses)}`, '')
       if (text) out.push(text, '')
-      if (hit.sourceText) out.push(`*Said as:* “${hit.sourceText.trim()}”`, '')
+      if (hit.sourceText) out.push(`*${tr('Said as:')}* “${hit.sourceText.trim()}”`, '')
     }
   }
 
-  out.push('## Transcript', '')
+  out.push(`## ${tr('Transcript')}`, '')
   for (const line of session.lines) {
     if (line.text.trim()) out.push(`**[${clock(line.t)}]** ${line.text.trim()}`, '')
   }
@@ -144,7 +147,7 @@ export const toSummary = (session: TranscriptSession): string => {
 export const toSrt = (session: TranscriptSession): string => {
   const lines = session.lines.filter((line) => line.text.trim())
   const cues = lines.map((line, i) => {
-    const words = line.text.trim().split(/\s+/).length
+    const words = wordCount(line.text)
     const natural = Math.max(1.5, words / 2.6)
     const next = lines[i + 1]
     const end = next ? Math.max(line.t + 0.4, Math.min(next.t, line.t + natural)) : line.t + natural
@@ -166,7 +169,7 @@ const parseSession = (raw: string): TranscriptSession | null => {
       lines: bag.lines,
       detections: Array.isArray(bag.detections) ? bag.detections : [],
       notes: Array.isArray(bag.notes) ? bag.notes : [],
-      title: typeof bag.title === 'string' ? bag.title : 'Session'
+      title: typeof bag.title === 'string' ? bag.title : tr('Session')
     }
   } catch {
     return null
@@ -259,7 +262,7 @@ export const createSessionStore = (
       try {
         await writeAtomic(write.id, write.json, write.summary)
       } catch (err) {
-        ctx.toast('error', `Could not save the transcript: ${err instanceof Error ? err.message : String(err)}`)
+        ctx.toast('error', tr('Could not save the transcript: {reason}', { reason: err instanceof Error ? err.message : String(err) }))
       }
     }
   }
@@ -362,7 +365,7 @@ export const createSessionStore = (
           if (stat.mtimeMs < cutoff) await fs.rm(file, { force: true })
         }
       } catch (err) {
-        ctx.toast('warn', `Could not open the transcript history: ${err instanceof Error ? err.message : String(err)}`)
+        ctx.toast('warn', tr('Could not open the transcript history: {reason}', { reason: err instanceof Error ? err.message : String(err) }))
       }
     })
     return sweeping
@@ -434,21 +437,21 @@ export const createSessionStore = (
         await fs.rm(fileFor(id), { force: true })
         await fs.rm(`${fileFor(id)}.tmp`, { force: true })
       } catch (err) {
-        ctx.toast('error', `Could not delete the transcript: ${err instanceof Error ? err.message : String(err)}`)
+        ctx.toast('error', tr('Could not delete the transcript: {reason}', { reason: err instanceof Error ? err.message : String(err) }))
       }
     },
 
     async exportSession(id: Id, format: TranscriptExportFormat): Promise<SaveDialogResult> {
       const session = await getSession(id)
       if (!session) {
-        ctx.toast('error', 'That transcript is no longer available.')
+        ctx.toast('error', tr('That transcript is no longer available.'))
         return { canceled: true, path: null }
       }
       const win = ctx.mainWindow()
       // The summary is Markdown; the rest are named after themselves.
       const extension = format === 'summary' ? 'md' : format
       const options = {
-        title: format === 'summary' ? 'Export service summary' : 'Export transcript',
+        title: format === 'summary' ? tr('Export service summary') : tr('Export transcript'),
         defaultPath: `${safeName(session.title)}.${extension}`,
         filters: [{ name: extension.toUpperCase(), extensions: [extension] }]
       }
@@ -481,12 +484,14 @@ export const createSessionStore = (
         await fs.writeFile(target, body, 'utf8')
         ctx.toast(
           'success',
-          `${format === 'summary' ? 'Summary' : 'Transcript'} exported to ${path.basename(target)}.`
+          format === 'summary'
+            ? tr('Summary exported to {file}.', { file: path.basename(target) })
+            : tr('Transcript exported to {file}.', { file: path.basename(target) })
         )
         return { canceled: false, path: target }
       } catch (err) {
         const message = err instanceof Error ? err.message : String(err)
-        ctx.toast('error', `Export failed: ${message}`)
+        ctx.toast('error', tr('Export failed: {reason}', { reason: message }))
         return { canceled: true, path: null }
       }
     },

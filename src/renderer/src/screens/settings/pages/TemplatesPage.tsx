@@ -4,6 +4,7 @@
  * The list plus its header actions; editing hands off to TemplateEditor, which
  * replaces the whole page exactly as the design does.
  */
+import { tr, trn } from '@shared/i18n'
 import React, { useEffect, useState } from 'react'
 import type { MenuItemSpec } from '@/components/ui'
 import type { TextTemplate } from '@shared/types'
@@ -19,7 +20,7 @@ export const blankTemplate = (over: Partial<TextTemplate> = {}): TextTemplate =>
   const now = Date.now()
   return {
     id: newId(),
-    name: 'New template',
+    name: tr('New template'),
     initials: 'Nt',
     color: '#22c55e',
     processing: 'simple',
@@ -75,19 +76,19 @@ export const TemplatesPage: React.FC = () => {
 
   const duplicate = async (t: TextTemplate): Promise<void> => {
     await saveTemplate(blankTemplate({ ...t, id: newId(), name: copyName(t.name, templates.map((other) => other.name)) }))
-    push('success', `Duplicated “${t.name}”.`)
+    push('success', tr('Duplicated “{name}”.', { name: t.name }))
   }
 
   const exportIds = async (ids: string[]): Promise<void> => {
     if (ids.length === 0) {
-      push('warn', 'Nothing selected to export.')
+      push('warn', tr('Nothing selected to export.'))
       return
     }
     try {
       // Main names the file and its size when it is written.
       await window.autosermon['doc:export']('template', ids)
     } catch (err) {
-      push('error', `Export failed. ${err instanceof Error ? err.message : String(err)}`)
+      push('error', tr('Export failed. {reason}', { reason: err instanceof Error ? err.message : String(err) }))
     }
   }
 
@@ -95,18 +96,18 @@ export const TemplatesPage: React.FC = () => {
     setBusy(true)
     try {
       // Asks for template files only, and a picker that was closed is not an error.
-      const picked = await window.autosermon['doc:openDialog']([{ name: 'Text import templates', extensions: ['astpl'] }], true)
+      const picked = await window.autosermon['doc:openDialog']([{ name: tr('Text import templates'), extensions: ['astpl'] }], true)
       if (picked.canceled || picked.paths.length === 0) return
       const res = await window.autosermon['doc:import'](picked.paths)
       if (res.ok) {
         // What an import can add, and only the items it made: main's own event brings anything else it touched.
         await refreshLibrary(['items', 'folders', 'playlists', 'schedules', 'themes', 'themeCategories', 'templates', 'trash'], res.created.items)
-        push('success', `Imported ${res.created.templates.length} template${res.created.templates.length === 1 ? '' : 's'}.`)
+        push('success', trn(res.created.templates.length, 'Imported {n} template.', 'Imported {n} templates.'))
       } else if (res.error && res.error !== 'Cancelled') {
         push('error', res.error)
       }
     } catch (err) {
-      push('error', `Import failed. ${err instanceof Error ? err.message : String(err)}`)
+      push('error', tr('Import failed. {reason}', { reason: err instanceof Error ? err.message : String(err) }))
     } finally {
       setBusy(false)
     }
@@ -132,11 +133,11 @@ export const TemplatesPage: React.FC = () => {
   }
 
   const rowMenu = (t: TextTemplate): MenuItemSpec[] => [
-    { label: 'Edit template', onSelect: () => setEditingId(t.id) },
-    { label: 'Duplicate', onSelect: () => void duplicate(t) },
-    { label: 'Export', onSelect: () => void exportIds([t.id]) },
+    { label: tr('Edit template'), onSelect: () => setEditingId(t.id) },
+    { label: tr('Duplicate'), onSelect: () => void duplicate(t) },
+    { label: tr('Export'), onSelect: () => void exportIds([t.id]) },
     { sep: true },
-    { label: 'Delete', danger: true, onSelect: () => setDeleting(t) }
+    { label: tr('Delete'), danger: true, onSelect: () => setDeleting(t) }
   ]
 
   return (
@@ -146,33 +147,33 @@ export const TemplatesPage: React.FC = () => {
         actions={
           <>
             <Button onClick={() => void exportIds(templates.map((t) => t.id))}>
-              Export all
+              {tr('Export all')}
             </Button>
             <Button
               variant={checked.length ? 'default' : 'subtle'}
               disabled={checked.length === 0}
               onClick={() => void exportIds(checked)}
             >
-              Export selected
+              {tr('Export selected')}
             </Button>
             <Button onClick={() => void importTemplates()} disabled={busy}>
               {busy ? <Spinner /> : null}
-              Import
+              {tr('Import')}
             </Button>
             <Button variant="primary" onClick={() => void create()}>
-              + Add template
+              {tr('+ Add template')}
             </Button>
           </>
         }
       />
       <Stack>
-        <Card title="Templates">
+        <Card title={tr('Templates')}>
           {templates.length === 0 ? (
             <div style={{ padding: '16px 20px' }}>
               <Empty dashed>
-                No templates yet
+                {tr('No templates yet')}
                 <Button variant="primary" size="sm" onClick={() => void create()}>
-                  + Add template
+                  {tr('+ Add template')}
                 </Button>
               </Empty>
             </div>
@@ -181,14 +182,14 @@ export const TemplatesPage: React.FC = () => {
               <div
                 key={t.id}
                 className={c.tplRow}
-                title="Right-click for options"
+                title={tr('Right-click for options')}
                 onContextMenu={(e) => openAt(e, rowMenu(t))}
               >
                 <input
                   type="checkbox"
                   checked={checked.includes(t.id)}
-                  aria-label={`Select ${t.name}`}
-                  title={`Select ${t.name} for export`}
+                  aria-label={tr('Select {name}', { name: t.name })}
+                  title={tr('Select {name} for export', { name: t.name })}
                   onChange={(e) =>
                     setChecked((prev) => (e.target.checked ? [...prev, t.id] : prev.filter((x) => x !== t.id)))
                   }
@@ -199,15 +200,15 @@ export const TemplatesPage: React.FC = () => {
                 <span className={c.tplName}>{t.name}</span>
                 <span style={{ fontSize: 12, color: 'var(--fg-subtle)' }}>{PROCESSING.find((p) => p.value === t.processing)?.label ?? t.processing}</span>
                 <Button size="sm" variant="subtle" onClick={() => setEditingId(t.id)}>
-                  Edit
+                  {tr('Edit')}
                 </Button>
                 <Button
                   size="sm"
                   icon
                   variant="subtle"
                   onClick={() => setDeleting(t)}
-                  title={`Delete ${t.name}`}
-                  aria-label={`Delete ${t.name}`}
+                  title={tr('Delete {name}', { name: t.name })}
+                  aria-label={tr('Delete {name}', { name: t.name })}
                 >
                   ×
                 </Button>
@@ -219,9 +220,9 @@ export const TemplatesPage: React.FC = () => {
 
       <ConfirmDialog
         open={deleting !== null}
-        title={`Delete “${deleting?.name ?? ''}”?`}
+        title={tr('Delete “{name}”?', { name: deleting?.name ?? '' })}
         danger
-        confirmLabel="Delete"
+        confirmLabel={tr('Delete')}
         onConfirm={() => {
           if (deleting) {
             void deleteTemplate(deleting.id)

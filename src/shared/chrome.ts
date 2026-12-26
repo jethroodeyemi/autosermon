@@ -34,3 +34,6 @@ export interface AppMenuItem {
   path: number[]
   submenu?: AppMenuItem[]
 }
+
+/** The letter Alt opens a menu with: F for "&File", and for "文件(&F)". */
+export const menuLetter = (label: string): string | undefined => /&([^&])/.exec(label)?.[1]?.toUpperCase()

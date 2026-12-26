@@ -8,6 +8,8 @@
  * takes, and stays as typed until the field is left.
  */
 
+import { decimalMark, typedNumber } from '@shared/units'
+
 export interface NumberLimits {
   min?: number
   max?: number
@@ -19,7 +21,7 @@ export interface NumberLimits {
  * and 1 on the way to 120 is not one a Size of at least 4 takes.
  */
 export const draftValue = (text: string, { min = -Infinity, max = Infinity }: NumberLimits = {}): number | null => {
-  const t = text.trim()
+  const t = typedNumber(text)
   if (t === '' || !/^[-+]?(\d+\.?\d*|\.\d+)(e[-+]?\d+)?$/i.test(t)) return null
   const n = Number(t)
   if (!Number.isFinite(n) || n < min || n > max) return null
@@ -31,7 +33,7 @@ export const draftValue = (text: string, { min = -Infinity, max = Infinity }: Nu
  * null when nothing usable was typed (the field goes back to its value).
  */
 export const settledValue = (text: string, { min = -Infinity, max = Infinity }: NumberLimits = {}): number | null => {
-  const t = text.trim()
+  const t = typedNumber(text)
   if (t === '') return null
   const n = Number(t)
   if (!Number.isFinite(n)) return null
@@ -42,5 +44,5 @@ export const settledValue = (text: string, { min = -Infinity, max = Infinity }: 
 export const shownValue = (n: number, decimals: number): string => {
   const k = 10 ** decimals
   const v = Math.round(n * k) / k
-  return String(Object.is(v, -0) ? 0 : v)
+  return String(Object.is(v, -0) ? 0 : v).replace('.', decimalMark())
 }

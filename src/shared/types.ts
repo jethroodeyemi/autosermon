@@ -7,6 +7,8 @@
  * main process, the preload bridge, the renderer and the projection window.
  */
 
+import { tr } from './i18n'
+import { partInAnyLanguage, partInAppLanguage } from './service-names'
 import type { AudioMix, CameraControl, PipPosition, SwitcherLevels, SwitcherPanel, SwitcherStyle, SwitcherView } from './switcher'
 
 /* ------------------------------------------------------------------ ids */
@@ -944,6 +946,8 @@ export interface BibleBook {
   /** Canonical index, 1-66 for the protestant canon. */
   index: number
   name: string
+  /** Its name in the translation's language, where that is not the English one. */
+  localName?: string
   abbr: string
   testament: 'OT' | 'NT'
   chapters: number
@@ -986,9 +990,12 @@ export interface VerseRef {
 }
 
 export interface Verse {
+  /** Always with the book's English name; shown by shared/book-name.ts shownRef. */
   ref: string
   bookIndex: number
   book: string
+  /** The book's name in the translation's language, where that is not the English one. */
+  localBook?: string
   chapter: number
   verse: number
   text: string
@@ -1355,18 +1362,18 @@ export const SEGMENT_KINDS: readonly SegmentKind[] = [
 
 /** What an operator is shown for each kind. */
 export const SEGMENT_KIND_NAMES: Record<SegmentKind, string> = {
-  praise: 'Songs',
-  thanksgiving: 'Songs',
-  word: 'Sermon',
-  prayer: 'Prayer',
-  reading: 'Scripture reading',
-  communion: 'Communion',
-  testimony: 'Other',
-  welcome: 'Announcements',
-  offering: 'Offering',
-  specials: 'Other',
-  closing: 'Closing',
-  other: 'Other'
+  get praise() { return tr('Songs') },
+  get thanksgiving() { return tr('Songs') },
+  get word() { return tr('Sermon') },
+  get prayer() { return tr('Prayer') },
+  get reading() { return tr('Scripture reading') },
+  get communion() { return tr('Communion') },
+  get testimony() { return tr('Other') },
+  get welcome() { return tr('Announcements') },
+  get offering() { return tr('Offering') },
+  get specials() { return tr('Other') },
+  get closing() { return tr('Closing') },
+  get other() { return tr('Other') }
 }
 
 /**
@@ -1497,10 +1504,16 @@ const KINDS: Array<[RegExp, SegmentKind]> = [
   [/\bword\b/i, 'word']
 ]
 
-/** What part of the service an item's name describes. */
+/**
+ * What part of the service an item's name describes: in the app's language, in
+ * English, or in any other the app is in, since the sheet of a church with two
+ * languages is read by one app.
+ */
 export const segmentKind = (name: string): SegmentKind => {
+  const own = partInAppLanguage(name)
+  if (own) return own
   for (const [pattern, kind] of KINDS) if (pattern.test(name)) return kind
-  return 'other'
+  return partInAnyLanguage(name) ?? 'other'
 }
 
 /**
@@ -2598,12 +2611,12 @@ export type AutoLiveKind = 'song' | 'verse' | 'point' | 'application' | 'quote' 
  * make the same choice for itself and the two lists must not drift.
  */
 export const AUTO_LIVE_KINDS: ReadonlyArray<{ kind: AutoLiveKind; label: string; hint: string }> = [
-  { kind: 'song', label: 'Slides', hint: 'Slides of the linked presentation' },
-  { kind: 'verse', label: 'Verses', hint: 'Scripture read or paraphrased' },
-  { kind: 'point', label: 'Points', hint: 'Main points' },
-  { kind: 'application', label: 'Applications', hint: 'Action points' },
-  { kind: 'quote', label: 'Quotes', hint: 'Notable quotes' },
-  { kind: 'summary', label: 'Summaries', hint: 'Recaps of the last few minutes' }
+  { kind: 'song', get label() { return tr('Slides') }, get hint() { return tr('Slides of the linked presentation') } },
+  { kind: 'verse', get label() { return tr('Verses') }, get hint() { return tr('Scripture read or paraphrased') } },
+  { kind: 'point', get label() { return tr('Points') }, get hint() { return tr('Main points') } },
+  { kind: 'application', get label() { return tr('Applications') }, get hint() { return tr('Action points') } },
+  { kind: 'quote', get label() { return tr('Quotes') }, get hint() { return tr('Notable quotes') } },
+  { kind: 'summary', get label() { return tr('Summaries') }, get hint() { return tr('Recaps of the last few minutes') } }
 ]
 
 /**
@@ -2875,6 +2888,10 @@ export interface HeardRequest {
 
 export interface Settings {
   version: number
+  /** What the app itself is in: a code of APP_LANGUAGES (shared/i18n.ts), or 'system', the computer's own language. */
+  appLanguage: string
+  /** The language of what the app put in the library itself (shared/starter-words.ts); '' for a library from before 1.0.19, which is English. */
+  libraryLanguage: string
   /**
    * This machine's identity, not the account's.
    *
@@ -2921,7 +2938,10 @@ export interface Settings {
      */
     localBinary: string
     remoteUrl: string
+    /** Of SERVICE_LANGUAGES; '' until one is chosen, when it is the app's (sermonLanguage). */
     language: string
+    /** The app has been put in a language the sermons are not in, and the church is still to be asked which they are. */
+    askLanguage: boolean
     microphoneId: string
     noiseReduction: boolean
     keepHistory: boolean
@@ -2939,6 +2959,8 @@ export interface Settings {
   }
   bible: {
     defaultTranslation: string
+    /** The sermon language the default was last put in (main/services/bible/index.ts followLanguage). */
+    language: string
     starred: string[]
     /** The chapter the browser reopens on, so it resumes where work stopped. */
     lastChapter: string
@@ -3305,6 +3327,8 @@ export type MainEvent =
    */
   | { type: 'library:changed'; collections?: LibraryCollection[]; itemIds?: Id[] | null }
   | { type: 'settings:changed'; settings: Settings }
+  /** The app is in another language, and these are its texts. */
+  | { type: 'language:changed'; code: string; messages: import('./i18n').Messages }
   | { type: 'server:status'; running: boolean; url: string | null }
   | { type: 'recorder:status'; status: RecorderStatus }
   | { type: 'stream:state'; state: StreamState }
@@ -3431,6 +3455,6 @@ export interface ItemDocument {
 export interface BibleDocument {
   translation: BibleTranslation
   books: BibleBook[]
-  /** Flat verse rows, ordered canonically. */
-  verses: Array<{ b: number; c: number; v: number; t: string }>
+  /** Flat verse rows, ordered canonically; `to` is the last verse of a text that holds several. */
+  verses: Array<{ b: number; c: number; v: number; t: string; to?: number }>
 }

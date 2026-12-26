@@ -26,7 +26,9 @@
  *
  * Pure: the wiring (transcription/index.ts) owns the screens and the clock.
  */
+import { folded, isCommonWord, isLatin, lettersAndDigits, spaced } from '@shared/words'
 import { normaliseNumberWords } from '../transcription/detect'
+import { calledAs, plain } from './spoken'
 
 /** A verse of the chapter being read. */
 export interface ReadAlongVerse {
@@ -91,10 +93,10 @@ const SAME: Record<string, string> = {
 
 /** A word as a reading is compared: its stem, the King James's forms made modern. */
 export const readingWord = (raw: string): string => {
-  const word = raw.toLowerCase().replace(/[^a-z0-9]/g, '')
+  const word = lettersAndDigits(raw)
   if (!word) return ''
   if (SAME[word]) return SAME[word]
-  if (/^\d+$/.test(word)) return word
+  if (/^\d+$/.test(word) || !isLatin(word)) return word
   let s = word
   if (s.length > 5 && (s.endsWith('eth') || s.endsWith('est'))) s = s.slice(0, -3)
   else if (s.length > 5 && s.endsWith('ing')) s = s.slice(0, -3)
@@ -126,14 +128,13 @@ const JOINED_WORD = new RegExp(`\\b(?:${Object.keys(JOINED).join('|')})\\b`, 'g'
 
 /** The words of a stretch of text, in order, as a reading is compared. */
 export const readingWords = (text: string): string[] =>
-  normaliseNumberWords(text.replace(/[’']/g, ''))
-    .toLowerCase()
+  folded(normaliseNumberWords(spaced(text).replace(/[’']/g, '')))
     .replace(JOINED_WORD, (word) => JOINED[word]!)
-    .split(/[^a-z0-9]+/)
+    .split(/[^\p{L}\p{M}\p{N}]+/u)
     .map(readingWord)
     .filter(Boolean)
 
-const weightOf = (word: string): number => (LIGHT.has(word) || /^\d+$/.test(word) ? 0.4 : 1)
+const weightOf = (word: string): number => (LIGHT.has(word) || isCommonWord(word) || /^\d+$/.test(word) ? 0.4 : 1)
 
 const isNumber = (word: string | undefined): word is string => word !== undefined && /^\d+$/.test(word)
 
@@ -375,7 +376,13 @@ export class ReadAlong {
       // A new paragraph: the last one's words still lead into it.
       this.before = [...this.before, ...this.paragraphWords.slice(this.spent)].slice(-HEARD)
       this.paragraph = id
-      this.spent = 0
+      /*
+       * One closed on the words settled so far has the rest of its words said
+       * again as they settle, in this one, and those a move has used are still
+       * used: John 3:3 went up on its opening, and 3:2, settling as a
+       * paragraph of its own, took the screens back for a moment.
+       */
+      this.spent = Math.max(0, this.spent - this.paragraphWords.length)
     }
     this.paragraphWords = readingWords(text)
     this.paragraphText = text
@@ -573,6 +580,8 @@ export class ReadAlong {
    * "yes".
    */
   private calledNext(next: number): boolean {
+    const own = calledAs(next)
+    if (own) return new RegExp(`(?:^|[.!?]\\s+|(?<!\\p{L})(?:${own.yes})[,.]?\\s+)(?:${own.number})[.,](?!\\d)`, 'u').test(plain(this.paragraphText))
     return new RegExp(`(?:^|[.!?]\\s+|\\byes[,.]?\\s+)(?:${numberSaid(next)})[.,](?!\\d)`, 'i').test(this.paragraphText)
   }
 

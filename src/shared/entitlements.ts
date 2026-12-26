@@ -24,6 +24,7 @@
  * A single mailbox, so nothing invents its own: support, partnerships and the
  * Scale enquiry all land in the same place.
  */
+import { appLocale, tr } from './i18n'
 export const CONTACT_EMAIL = 'hello@autosermon.app'
 
 export type PlanId = 'free' | 'standard' | 'pro' | 'scale'
@@ -113,7 +114,7 @@ const BUNDLED: Record<PlanId, BundledPlan> = {
     id: 'free',
     name: 'Free',
     price: 0,
-    blurb: 'Everything that runs on your own computer. No account needed.',
+    get blurb() { return tr('Everything that runs on your own computer. No account needed.') },
     // Free still gets cloud transcription, but only two hours ever — enough to
     // hear the difference before deciding, not enough to run on.
     limits: { devices: 1, aiCredits: 200, creditPeriod: 'week', cloudMinutes: 120, minutePeriod: 'lifetime' },
@@ -124,7 +125,7 @@ const BUNDLED: Record<PlanId, BundledPlan> = {
     id: 'standard',
     name: 'Standard',
     price: 14,
-    blurb: 'Adds the browser display and ProPresenter output.',
+    get blurb() { return tr('Adds the browser display and ProPresenter output.') },
     limits: { devices: 2, aiCredits: 15_000, creditPeriod: 'month', cloudMinutes: 30 * 60, minutePeriod: 'month' },
     features: STANDARD_FEATURES,
     available: true
@@ -133,7 +134,7 @@ const BUNDLED: Record<PlanId, BundledPlan> = {
     id: 'pro',
     name: 'Pro',
     price: 30,
-    blurb: 'Adds 4K slide images and the service summary export.',
+    get blurb() { return tr('Adds 4K slide images and the service summary export.') },
     limits: { devices: 3, aiCredits: 40_000, creditPeriod: 'month', cloudMinutes: 60 * 60, minutePeriod: 'month' },
     features: PRO_FEATURES,
     available: true
@@ -150,7 +151,7 @@ const BUNDLED: Record<PlanId, BundledPlan> = {
     id: 'scale',
     name: 'Scale',
     price: 0,
-    blurb: 'For more than three signed-in devices. Priced with you.',
+    get blurb() { return tr('For more than three signed-in devices. Priced with you.') },
     limits: { devices: 3, aiCredits: 40_000, creditPeriod: 'month', cloudMinutes: 60 * 60, minutePeriod: 'month' },
     features: PRO_FEATURES,
     available: false
@@ -159,12 +160,12 @@ const BUNDLED: Record<PlanId, BundledPlan> = {
 
 /** Human labels for the upgrade prompts, so no screen invents its own wording. */
 export const FEATURE_LABELS: Record<FeatureId, string> = {
-  cloudTranscription: 'Cloud transcription',
-  aiImagesHd: '4K slide image export',
-  proPresenter: 'ProPresenter output',
-  webOutput: 'Web output',
-  recapSlides: 'Sermon recap slides',
-  advancedExport: 'Service summary export'
+  get cloudTranscription() { return tr('Cloud transcription') },
+  get aiImagesHd() { return tr('4K slide image export') },
+  get proPresenter() { return tr('ProPresenter output') },
+  get webOutput() { return tr('Web output') },
+  get recapSlides() { return tr('Sermon recap slides') },
+  get advancedExport() { return tr('Service summary export') }
 }
 
 /**
@@ -177,13 +178,14 @@ export const yearlyMonthly = (plan: Plan): number => Math.round(plan.price * 0.9
 
 /** A bundled tier in the live table's terms, placed on the ladder at `order`. */
 const placed = (tier: BundledPlan, order: number): Plan => {
-  const plan: Plan = {
-    ...tier,
+  const rest: Omit<Plan, keyof BundledPlan> = {
     order,
     active: true,
     quoted: !tier.available,
     cents: { currency: 'usd', monthly: tier.price * 100, yearly: null }
   }
+  // Its properties and not its values: the blurb is read in the app's language of the moment.
+  const plan = Object.defineProperties(rest, Object.getOwnPropertyDescriptors(tier)) as Plan
   // A tier on sale bills yearly at twelve months of the yearly rate, which is
   // how the gateway's seed prices it.
   if (plan.available && plan.price > 0) plan.cents.yearly = yearlyMonthly(plan) * 12 * 100
@@ -207,7 +209,7 @@ const BUNDLED_LADDER: readonly Plan[] = PLAN_IDS.map((id) => PLANS[id])
 export const formatPlanPrice = (cents: number, currency = 'usd'): string => {
   const digits = cents % 100 === 0 ? 0 : 2
   try {
-    return new Intl.NumberFormat('en-US', {
+    return new Intl.NumberFormat(appLocale() ?? 'en-US', {
       style: 'currency',
       currency: currency.toUpperCase(),
       minimumFractionDigits: digits,
@@ -376,6 +378,13 @@ export interface GateResult {
   message: string
 }
 
+/** No credits left, by the window they are counted in. */
+const NO_CREDITS: Record<Period, string> = {
+  get week() { return tr('No AI credits left this week.') },
+  get month() { return tr('No AI credits left this month.') },
+  get lifetime() { return tr('No AI credits left this lifetime.') }
+}
+
 const ALLOW: GateResult = { allowed: true, reason: 'ok', needs: null, message: '' }
 
 /**
@@ -400,14 +409,14 @@ export const gate = (
         allowed: false,
         reason: 'signin',
         needs,
-        message: needs ? `${label} is included with ${needs.name}.` : `${label} needs an account.`
+        message: needs ? tr('{feature} is included with {plan}.', { feature: label, plan: needs.name }) : tr('{feature} needs an account.', { feature: label })
       }
     }
     return {
       allowed: false,
       reason: 'upgrade',
       needs,
-      message: needs ? `${label} is included with ${needs.name}.` : `${label} is not available on ${plan.name}.`
+      message: needs ? tr('{feature} is included with {plan}.', { feature: label, plan: needs.name }) : tr('{feature} is not available on {plan}.', { feature: label, plan: plan.name })
     }
   }
 
@@ -420,8 +429,8 @@ export const gate = (
         needs: nextPlanUp(plan, account),
         message:
           metered === 'credits'
-            ? `No AI credits left this ${plan.limits.creditPeriod}.`
-            : 'No cloud transcription minutes left.'
+            ? NO_CREDITS[plan.limits.creditPeriod]
+            : tr('No cloud transcription minutes left.')
       }
     }
   }
@@ -432,18 +441,28 @@ export const gate = (
 /* ------------------------------------------------------ AutoSermon Cloud AI */
 
 /** Why a signed-out app cannot use Cloud, and the two ways forward. */
-export const CLOUD_SIGN_IN = 'Sign in for AutoSermon Cloud, or add an AI provider key.'
+export const cloudSignIn = (): string => tr('Sign in for AutoSermon Cloud, or add an AI provider key.')
 
 /** A lapsed subscription is refused Cloud rather than dropped to Free's credits. */
-export const CLOUD_INACTIVE = 'Your subscription is inactive. Update your billing details.'
+export const cloudInactive = (): string => tr('Your subscription is inactive. Update your billing details.')
 
 /** The refusal once the window's credits are gone. The gateway sends the same words. */
 export const creditsSpentMessage = (plan: Plan, from?: PlanSource): string => {
   const up = nextPlanUp(plan, from)
-  const window = `This ${plan.limits.creditPeriod}’s AI credits are used up`
-  return up
-    ? `${window}; upgrade to ${up.name} or add an AI provider key.`
-    : `${window}; add an AI provider key.`
+  switch (plan.limits.creditPeriod) {
+    case 'week':
+      return up
+        ? tr('This week’s AI credits are used up; upgrade to {plan} or add an AI provider key.', { plan: up.name })
+        : tr('This week’s AI credits are used up; add an AI provider key.')
+    case 'month':
+      return up
+        ? tr('This month’s AI credits are used up; upgrade to {plan} or add an AI provider key.', { plan: up.name })
+        : tr('This month’s AI credits are used up; add an AI provider key.')
+    case 'lifetime':
+      return up
+        ? tr('This lifetime’s AI credits are used up; upgrade to {plan} or add an AI provider key.', { plan: up.name })
+        : tr('This lifetime’s AI credits are used up; add an AI provider key.')
+  }
 }
 
 /**
@@ -458,8 +477,8 @@ export const creditsSpentMessage = (plan: Plan, from?: PlanSource): string => {
  * own records before it forwards anything.
  */
 export const cloudAiGate = (account: AccountState, feature?: FeatureId): GateResult => {
-  if (!account.signedIn) return { allowed: false, reason: 'signin', needs: null, message: CLOUD_SIGN_IN }
-  if (!account.active) return { allowed: false, reason: 'upgrade', needs: null, message: CLOUD_INACTIVE }
+  if (!account.signedIn) return { allowed: false, reason: 'signin', needs: null, message: cloudSignIn() }
+  if (!account.active) return { allowed: false, reason: 'upgrade', needs: null, message: cloudInactive() }
 
   const plan = effectivePlan(account)
   if (feature && !plan.features.includes(feature)) {
@@ -469,8 +488,8 @@ export const cloudAiGate = (account: AccountState, feature?: FeatureId): GateRes
       reason: 'upgrade',
       needs,
       message: needs
-        ? `${FEATURE_LABELS[feature]} is included with ${needs.name}.`
-        : `${FEATURE_LABELS[feature]} is not available on ${plan.name}.`
+        ? tr('{feature} is included with {plan}.', { feature: FEATURE_LABELS[feature], plan: needs.name })
+        : tr('{feature} is not available on {plan}.', { feature: FEATURE_LABELS[feature], plan: plan.name })
     }
   }
 

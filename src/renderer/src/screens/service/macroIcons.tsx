@@ -2,28 +2,29 @@
  * The pictures a macro's tile can carry (shared/macros.ts MACRO_ICONS), drawn
  * as line icons in the tile's text colour, with the names Change Icon lists.
  */
+import { tr } from '@shared/i18n'
 import React from 'react'
 import { isMacroIcon, type MacroIcon } from '@shared/macros'
 
 export const MACRO_ICON_LABEL: Record<MacroIcon, string> = {
-  macro: 'Macro',
-  play: 'Play',
-  stop: 'Stop',
-  record: 'Record',
-  broadcast: 'Broadcast',
-  camera: 'Camera',
-  microphone: 'Microphone',
-  music: 'Music',
-  message: 'Message',
-  layers: 'Layers',
-  timer: 'Timer',
-  screen: 'Screen',
-  light: 'Light',
-  star: 'Star',
-  bell: 'Bell',
-  flag: 'Flag',
-  bolt: 'Bolt',
-  cross: 'Cross'
+  get macro() { return tr('Macro') },
+  get play() { return tr('Play') },
+  get stop() { return tr('Stop') },
+  get record() { return tr('Record') },
+  get broadcast() { return tr('Broadcast') },
+  get camera() { return tr('Camera') },
+  get microphone() { return tr('Microphone') },
+  get music() { return tr('Music') },
+  get message() { return tr('Message') },
+  get layers() { return tr('Layers') },
+  get timer() { return tr('Timer') },
+  get screen() { return tr('Screen') },
+  get light() { return tr('Light') },
+  get star() { return tr('Star') },
+  get bell() { return tr('Bell') },
+  get flag() { return tr('Flag') },
+  get bolt() { return tr('Bolt') },
+  get cross() { return tr('Cross') }
 }
 
 const PATHS: Record<MacroIcon, React.ReactNode> = {

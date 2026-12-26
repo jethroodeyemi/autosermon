@@ -8,6 +8,7 @@
  * backgrounds. One definition, used by the main process's listings and by
  * every renderer surface that lists media, so no two can disagree.
  */
+import { tr } from './i18n'
 import type { Background, MediaAsset, MediaUse } from './types'
 import { assetFit } from './media-fit'
 
@@ -51,16 +52,32 @@ export const assetBackground = (asset: Pick<MediaAsset, 'id' | 'kind' | 'file' |
   autoplay: true
 })
 
-const useName = ({ kind, name }: MediaUse): string =>
-  kind === 'presentation' ? `“${name}”` : kind === 'recovery' ? `“${name}” (Recovery)` : `${kind} “${name}”`
+const useName = ({ kind, name }: MediaUse): string => {
+  switch (kind) {
+    case 'presentation':
+      return `“${name}”`
+    case 'recovery':
+      return tr('“{name}” (Recovery)', { name })
+    case 'theme':
+      return tr('theme “{name}”', { name })
+    case 'prop':
+      return tr('prop “{name}”', { name })
+    case 'message theme':
+      return tr('message theme “{name}”', { name })
+    case 'macro':
+      return tr('macro “{name}”', { name })
+    case 'timer':
+      return tr('timer “{name}”', { name })
+  }
+}
 
 /** The first names of a list, in a line, and how many more there are. */
 export const namesText = (names: readonly string[], most = 2): string => {
   // Never "and 1 more": there is room to name it.
   const named = names.slice(0, names.length === most + 1 ? names.length : most)
   const more = names.length - named.length
-  if (more > 0) return `${named.join(', ')} and ${more} more`
-  return named.length > 1 ? `${named.slice(0, -1).join(', ')} and ${named[named.length - 1]}` : (named[0] ?? '')
+  if (more > 0) return tr('{names} and {count} more', { names: named.join(', '), count: more })
+  return named.length > 1 ? tr('{names} and {last}', { names: named.slice(0, -1).join(', '), last: named[named.length - 1]! }) : (named[0] ?? '')
 }
 
 /** What uses some media, in a line: “Welcome”, theme “Blue” and 3 more. */

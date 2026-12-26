@@ -8,9 +8,12 @@
  * NVIDIA's pair where it fits (English, an engine for this computer, the
  * memory and cores for it), otherwise the Whisper model the computer can
  * carry, with the engine it needs — and the transcription panel and Settings
- * show how far it has got. A Start pressed meanwhile waits for it.
+ * show how far it has got. A Start pressed meanwhile waits for it. The same
+ * goes for a language the models here do not hear, whenever the sermon is put
+ * in it: a church that changed it in Settings had English words written for
+ * its Spanish sermon until it found the model to install.
  *
- * At most once a launch, and never once it has finished: a record beside the
+ * At most once for a language, and never once it has finished: a record beside the
  * models says whether an attempt is outstanding, done, or was undone by the
  * operator removing the last model. A failure is said once, with Retry, and
  * tried again at the next launch only because it never finished. Off under the
@@ -20,10 +23,12 @@
  * Nothing here is on the audio path: it downloads files, and the driver that
  * reads them is made exactly as before.
  */
+import { tr } from '../../../shared/i18n'
+import { baseLanguage, sermonLanguage } from '../../../shared/languages'
 import fs from 'node:fs/promises'
 import path from 'node:path'
 import type { ServiceContext } from '../../context'
-import type { ModelSetup, TranscriptionMode } from '../../../shared/types'
+import type { ModelSetup, Settings, TranscriptionMode } from '../../../shared/types'
 import { log } from '../../log'
 import {
   anyLocalModelRunnable,
@@ -33,7 +38,8 @@ import {
   installLocalModel,
   localModelBytes,
   localModelName,
-  localModelToRun,
+  localModelRunnable,
+  localModelWanted,
   resolveModelId
 } from './modes'
 import { ENGINE_BYTES, engineInstalled as nvidiaEngineInstalled, isNvidia, type InstallProgress } from './nvidia/install'
@@ -63,6 +69,8 @@ export interface SetupRecord {
   state: 'started' | 'done' | 'declined'
   model?: string
   at: number
+  /** The sermon's language the models here were last got for; English before 1.0.19, which got no other. */
+  language?: string
 }
 
 /**
@@ -82,17 +90,22 @@ export const wantsAutoInstall = (facts: {
    */
   anyRunnable: boolean
   record: SetupRecord | null
+  /** The sermon's language, and whether the model for it (modes.ts localModelWanted) can start. */
+  language: string
+  hears: boolean
 }): boolean =>
   facts.enabled &&
   facts.onboarded &&
   facts.mode === 'local' &&
-  !facts.anyRunnable &&
-  (facts.record === null || facts.record.state === 'started')
+  (facts.language === (facts.record?.language ?? 'en')
+    ? !facts.anyRunnable && (facts.record === null || facts.record.state === 'started')
+    : !facts.hears)
 
 /** Said where the Whisper engine cannot be downloaded, once the model is in place. */
-export const MAC_ENGINE_ADVICE = 'Install the speech engine from Homebrew: run “brew install whisper.cpp” in Terminal.'
-export const NO_ENGINE_ADVICE =
+export const macEngineAdvice = (): string => tr('Install the speech engine from Homebrew: run “brew install whisper.cpp” in Terminal.')
+export const noEngineAdvice = (): string => tr(
   'No speech engine to download for this computer. Use “Locate engine” in Settings → Transcription.'
+)
 
 /**
  * What the operator still has to do after the model is in place, or null.
@@ -109,7 +122,7 @@ export const engineAdvice = (facts: {
   platform: string
 }): string | null => {
   if (isNvidia(facts.model) || facts.whisperEngine || facts.engineInstallable) return null
-  return facts.platform === 'darwin' ? MAC_ENGINE_ADVICE : NO_ENGINE_ADVICE
+  return facts.platform === 'darwin' ? macEngineAdvice() : noEngineAdvice()
 }
 
 /**
@@ -119,13 +132,18 @@ export const engineAdvice = (facts: {
  * "ENOSPC: no space left on device" on a full disk. Neither says what to do.
  */
 export const setupFailure = (raw: string): string => {
-  if (/^Already downloading/i.test(raw)) return raw
-  if (/ENOSPC|no space|disk (is )?full/i.test(raw)) return 'Not enough disk space for the speech model. Free up space and try again.'
+  // The installer's own words (modes.ts), in whichever language the app is in, around the model's name.
+  const already = tr('Already downloading {name}.', { name: '\n' }).split('\n')
+  if (already.every((part) => raw.includes(part.trim()))) return raw
+  if (/ENOSPC|no space|disk (is )?full/i.test(raw)) return tr('Not enough disk space for the speech model. Free up space and try again.')
   if (/EACCES|EPERM|EROFS|permission/i.test(raw)) {
-    return 'Could not save the speech model. Check that AutoSermon can write to its data folder.'
+    return tr('Could not save the speech model. Check that AutoSermon can write to its data folder.')
   }
-  return 'Could not download the speech model. Check the internet connection.'
+  return tr('Could not download the speech model. Check the internet connection.')
 }
+
+/** A list of languages stepped through with the arrow keys comes to rest before anything is downloaded. */
+const LANGUAGE_SETTLES_MS = 3_000
 
 /** The whisper.cpp processor build is about eight megabytes; a guess for the bar until its size is known. */
 const WHISPER_ENGINE_BYTES = 10_000_000
@@ -194,8 +212,12 @@ export const createModelSetup = (ctx: ServiceContext, onChange: () => void): Mod
     return false
   }
 
+  const spoken = (): string => baseLanguage(sermonLanguage(ctx.settings()))
+
   const install = async (): Promise<boolean> => {
-    const model = await localModelToRun(ctx)
+    const last = await readRecord(ctx)
+    const model = localModelWanted(ctx, last?.model)
+    const language = spoken()
     const name = localModelName(model)
     const nvidia = isNvidia(model)
     const whisperEngine = nvidia ? false : Boolean(await findLocalBinary(ctx))
@@ -210,8 +232,9 @@ export const createModelSetup = (ctx: ServiceContext, onChange: () => void): Mod
     const total = Math.max(1, localModelBytes(model) + engineBytes)
 
     show({ state: 'downloading', model, name, percent: 0 })
-    await writeRecord(ctx, { state: 'started', model, at: Date.now() })
-    log.info(`transcription: installing ${model} for a computer that has no speech model`)
+    // In the language before until this one is here, so the next launch still has it to get.
+    await writeRecord(ctx, { state: 'started', model: last?.model ?? model, at: Date.now(), language: last?.language ?? 'en' })
+    log.info(`transcription: installing ${model}, which hears ${language}`)
 
     let seen = 0
     const progress: InstallProgress = {
@@ -234,7 +257,7 @@ export const createModelSetup = (ctx: ServiceContext, onChange: () => void): Mod
     const res = await installLocalModel(ctx, model, progress)
     if (!res.ok) return fail(model, name, res.error)
 
-    await writeRecord(ctx, { state: 'done', model, at: Date.now() })
+    await writeRecord(ctx, { state: 'done', model, at: Date.now(), language })
     // Selected once installed, as Settings does, so a later change of language cannot strand it.
     if (resolveModelId(ctx.settings().transcription.localModel) !== model) {
       await ctx.patchSettings({ transcription: { localModel: model } })
@@ -251,7 +274,7 @@ export const createModelSetup = (ctx: ServiceContext, onChange: () => void): Mod
     } else {
       show(null)
       // Not for Check again finding a model that was already there.
-      if (seen > 0) ctx.toast('success', `${name} installed.`)
+      if (seen > 0) ctx.toast('success', tr('{name} installed.', { name }))
     }
     return true
   }
@@ -270,16 +293,40 @@ export const createModelSetup = (ctx: ServiceContext, onChange: () => void): Mod
     return attempt
   }
 
-  const begin = async (): Promise<void> => {
+  const facts = async (): Promise<Parameters<typeof wantsAutoInstall>[0]> => {
     const settings = ctx.settings()
-    const go = wantsAutoInstall({
+    const record = await readRecord(ctx)
+    return {
       enabled: autoInstallEnabled(),
       onboarded: settings.ui.onboardingDone,
       mode: settings.transcription.mode,
       anyRunnable: await anyLocalModelRunnable(ctx),
-      record: await readRecord(ctx)
-    })
-    if (go) void run()
+      record,
+      language: spoken(),
+      hears: await localModelRunnable(ctx, localModelWanted(ctx, record?.model))
+    }
+  }
+
+  /** Gets the model the sermon's language needs, if this is a time to; and again when the language has moved on meanwhile. */
+  const begin = async (): Promise<void> => {
+    if (active) await active
+    const language = spoken()
+    if (!wantsAutoInstall(await facts())) return
+    if ((await run()) && spoken() !== language) await begin()
+  }
+
+  let timer: NodeJS.Timeout | null = null
+  let looked = ''
+  /** Looks whether a model is to be fetched, once for each language the sermon is put in after setup. */
+  const look = (settings: Settings): void => {
+    const language = baseLanguage(sermonLanguage(settings))
+    if (!settings.ui.onboardingDone || language === looked) return
+    const first = looked === ''
+    looked = language
+    if (timer) clearTimeout(timer)
+    timer = setTimeout(() => {
+      void begin().catch((err: unknown) => log.warn('transcription: could not check for a speech model', err))
+    }, first ? 0 : LANGUAGE_SETTLES_MS)
   }
 
   return {
@@ -289,20 +336,9 @@ export const createModelSetup = (ctx: ServiceContext, onChange: () => void): Mod
     arm: () => {
       if (armed || !autoInstallEnabled()) return
       armed = true
-      const check = (): void => {
-        void begin().catch((err: unknown) => log.warn('transcription: could not check for a speech model', err))
-      }
-      if (ctx.settings().ui.onboardingDone) {
-        check()
-        return
-      }
       // First launch: the sermon language is chosen in setup, and it decides the model.
-      unsubscribe = ctx.onSettingsChanged((next) => {
-        if (!next.ui.onboardingDone) return
-        unsubscribe?.()
-        unsubscribe = null
-        check()
-      })
+      look(ctx.settings())
+      unsubscribe = ctx.onSettingsChanged(look)
     },
 
     run,
@@ -321,17 +357,19 @@ export const createModelSetup = (ctx: ServiceContext, onChange: () => void): Mod
 
     refresh: async () => {
       if (active || !setup) return
-      if (setup.state === 'failed' && (await anyLocalModelRunnable(ctx))) show(null)
+      if (setup.state === 'failed' && !wantsAutoInstall({ ...(await facts()), enabled: true, onboarded: true, mode: 'local' })) show(null)
       else if (setup.state === 'manual' && (await findLocalBinary(ctx))) show(null)
     },
 
     declined: async () => {
       if (active) return
-      await writeRecord(ctx, { state: 'declined', at: Date.now() })
+      await writeRecord(ctx, { state: 'declined', at: Date.now(), language: spoken() })
       if (setup && setup.state !== 'downloading') show(null)
     },
 
     dispose: () => {
+      if (timer) clearTimeout(timer)
+      timer = null
       unsubscribe?.()
       unsubscribe = null
     }

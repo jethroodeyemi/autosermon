@@ -6,6 +6,7 @@
  * `navigator.requestMIDIAccess()`. These two handlers stay honest about that
  * rather than pretending to enumerate ports from here.
  */
+import { tr } from '../../shared/i18n'
 import { statfs } from 'node:fs/promises'
 import { dirname } from 'node:path'
 import { net, shell, systemPreferences } from 'electron'
@@ -106,11 +107,19 @@ const mod: ServiceModule = {
           if (!granted) {
             context.toast(
               'warn',
-              `${what === 'microphone' ? 'Microphone' : 'Camera'} access was denied. Turn it on in System Settings → Privacy & Security.`
+              what === 'microphone'
+                ? tr('Microphone access was denied. Turn it on in System Settings → Privacy & Security.')
+                : tr('Camera access was denied. Turn it on in System Settings → Privacy & Security.')
             )
           }
         } catch (err) {
-          context.toast('error', `Could not request ${what} access: ${errorText(err)}`)
+          const reason = errorText(err)
+          context.toast(
+            'error',
+            what === 'microphone'
+              ? tr('Could not request microphone access: {reason}', { reason })
+              : tr('Could not request camera access: {reason}', { reason })
+          )
         }
         return permissions()
       }
@@ -119,12 +128,22 @@ const mod: ServiceModule = {
       if (platform) {
         try {
           await shell.openExternal(PRIVACY_URLS[platform][what])
-          context.toast('info', `Allow AutoSermon to use the ${what} in the Windows privacy settings.`)
+          context.toast(
+            'info',
+            what === 'microphone'
+              ? tr('Allow AutoSermon to use the microphone in the Windows privacy settings.')
+              : tr('Allow AutoSermon to use the camera in the Windows privacy settings.')
+          )
         } catch (err) {
-          context.toast('error', `Could not open the privacy settings: ${errorText(err)}`)
+          context.toast('error', tr('Could not open the privacy settings: {reason}', { reason: errorText(err) }))
         }
       } else if (process.platform !== 'linux') {
-        context.toast('info', `Grant ${what} access to AutoSermon in your system settings.`)
+        context.toast(
+          'info',
+          what === 'microphone'
+            ? tr('Grant microphone access to AutoSermon in your system settings.')
+            : tr('Grant camera access to AutoSermon in your system settings.')
+        )
       }
       return permissions()
     })

@@ -101,6 +101,8 @@ export interface Services {
     getStageLayout: (id: string) => import('../shared/types').StageLayout | undefined
     /** A macro by id: running one, or a slide's Macro action. */
     getMacro: (id: string) => import('../shared/types').Macro | undefined
+    /** What the app wrote in the library itself, in another language: the same made in the two (starter-words.ts). */
+    putInOtherWords: (was: import('./services/library').StarterLibrary, is: import('./services/library').StarterLibrary) => void
     /** Every macro, in the library's order: startup runs them, the LAN API lists them. */
     macros: () => import('../shared/types').Macro[]
     /** The timers, in the library's order; their clocks are `timers`. */
@@ -140,7 +142,11 @@ export interface Services {
     parse: (text: string) => import('../shared/types').VerseRef[]
     /** A reference a person typed: books may be abbreviated ("ez 3", "Songs 2"). */
     parseTyped: (text: string) => import('../shared/types').VerseRef[]
+    /** The references in text a person wrote, in the app's language or the sermon's ("Jn 3:16", "Joh 3,16"). */
+    parseWritten: (text: string) => import('../shared/types').VerseRef[]
     verses: (translation: string, ref: import('../shared/types').VerseRef) => import('../shared/types').Verse[]
+    /** A reference as people read it: its book named as the translation (the default one) names it. */
+    refShown?: (ref: import('../shared/types').VerseRef, translation?: string) => string
     /**
      * Whether the translation a request resolves to was bought under a
      * publisher's licence: served a passage at a time over the LAN, never
@@ -361,6 +367,8 @@ export interface Services {
     currentSessionName: () => string | null
     /** The order of service that is loaded, which is the one being run. */
     scheduleId: () => string | null
+    /** The loaded one, with what the app wrote in it itself put in other words (starter-words.ts). */
+    putInOtherWords?: (was: readonly import('../shared/types').Schedule[], is: readonly import('../shared/types').Schedule[]) => void
   }
   /** The timers' clocks (AppTimer). Start, pause and reset throw for a timer that has gone. */
   timers?: {
@@ -477,4 +485,6 @@ export interface ServiceModule {
   disposeTimeoutMs?: number
   /** Called after every service has registered — safe place for cross-wiring. */
   ready?: () => void | Promise<void>
+  /** The app is in another language: what this keeps ready for the windows is to be said again. */
+  languageChanged?: () => void
 }

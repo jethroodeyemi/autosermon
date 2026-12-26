@@ -413,6 +413,6 @@ describe('the phone page’s own script', () => {
   })
 
   it('reads fill-ins the way the app does', () => {
-    expect(script).toContain(String.raw`var TOKRX=/\{([A-Za-z0-9][A-Za-z0-9 _-]{0,31})\}/g;`)
+    expect(script).toContain(String.raw`var TOKRX=/\{([\p{L}\p{N}][\p{L}\p{M}\p{N} _-]{0,31})\}/gu;`)
   })
 })

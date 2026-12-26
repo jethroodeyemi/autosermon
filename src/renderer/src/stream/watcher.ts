@@ -8,6 +8,7 @@
  * time in turn, so eight cameras cost no more than one. A source can be a
  * whole camera, or one window of an ATEM's multiview.
  */
+import { tr } from '@shared/i18n'
 import { ObjectDetector } from '@mediapipe/tasks-vision'
 
 export interface WatchedSource {
@@ -68,7 +69,7 @@ export class Watcher {
   load(): Promise<void> {
     this.loading ??= (async () => {
       try {
-        if (!canDrawWebGL()) throw new Error('this computer has no 3D graphics support')
+        if (!canDrawWebGL()) throw new Error(tr('this computer has no 3D graphics support'))
         const files = await window.autosermon['stream:visionFiles']()
         const loader = URL.createObjectURL(new Blob([files.loader], { type: 'text/javascript' }))
         const wasm = URL.createObjectURL(new Blob([files.wasm], { type: 'application/wasm' }))
@@ -84,7 +85,7 @@ export class Watcher {
         )
         this.error = null
       } catch (err) {
-        this.error = `People cannot be counted: ${err instanceof Error ? err.message : String(err)}`
+        this.error = tr('People cannot be counted: {reason}', { reason: err instanceof Error ? err.message : String(err) })
         this.loading = null
       }
     })()
@@ -117,7 +118,7 @@ export class Watcher {
       this.people.set(s.key, { n: result.detections.length, at: performance.now() })
       this.error = null
     } catch (err) {
-      this.error = `People cannot be counted: ${err instanceof Error ? err.message : String(err)}`
+      this.error = tr('People cannot be counted: {reason}', { reason: err instanceof Error ? err.message : String(err) })
     }
   }
 

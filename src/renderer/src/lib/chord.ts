@@ -10,6 +10,8 @@
  * The order is Mod, Shift, Alt, then the key. It is arbitrary; being shared is
  * what matters.
  */
+import { keyName } from '@shared/key-names'
+
 export const chordFromEvent = (e: KeyboardEvent): string | null => {
   // A modifier on its own is not a chord, it is the operator still typing one.
   if (['Shift', 'Control', 'Alt', 'Meta', 'CapsLock'].includes(e.key)) return null
@@ -36,18 +38,9 @@ export const keyPlatform: 'win32' | 'darwin' | 'linux' = isMac
     ? 'win32'
     : 'linux'
 
-/** How each key is labelled: [on a Mac, everywhere else]. */
-const LABELS: Record<string, [string, string]> = {
-  Mod: ['⌘', 'Ctrl'],
-  Shift: ['⇧', 'Shift'],
-  Alt: ['⌥', 'Alt'],
-  Enter: ['↵', 'Enter'],
-  Backspace: ['⌫', 'Backspace'],
-  ArrowUp: ['↑', '↑'],
-  ArrowDown: ['↓', '↓'],
-  ArrowLeft: ['←', '←'],
-  ArrowRight: ['→', '→']
-}
+const ARROWS: Record<string, string> = { ArrowUp: '↑', ArrowDown: '↓', ArrowLeft: '←', ArrowRight: '→' }
+/** The signs a Mac has on its keys. */
+const MAC_SIGNS: Record<string, string> = { Mod: '⌘', Shift: '⇧', Alt: '⌥', Enter: '↵', Backspace: '⌫' }
 /** A Mac's own order for its modifiers. */
 const MAC_ORDER = ['Alt', 'Shift', 'Mod']
 
@@ -58,10 +51,11 @@ const MAC_ORDER = ['Alt', 'Shift', 'Mod']
  */
 export const keyLabel = (chord: string, mac: boolean = isMac): string => {
   const parts = chord.split('+').map((p) => p.trim())
-  if (!mac) return parts.map((p) => LABELS[p]?.[1] ?? p).join('+')
+  const named = (p: string): string => ARROWS[p] ?? keyName(p)
+  if (!mac) return parts.map((p) => (p === 'Mod' ? keyName('Ctrl') : named(p))).join('+')
   const rank = (p: string): number => (MAC_ORDER.includes(p) ? MAC_ORDER.indexOf(p) : MAC_ORDER.length)
   return [...parts]
     .sort((a, b) => rank(a) - rank(b))
-    .map((p) => LABELS[p]?.[0] ?? p)
+    .map((p) => MAC_SIGNS[p] ?? named(p))
     .join('')
 }

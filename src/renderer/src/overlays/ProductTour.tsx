@@ -10,6 +10,7 @@
  *
  * Escape, Skip and the backdrop all end it; the arrow keys move between steps.
  */
+import { tr } from '@shared/i18n'
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useStore } from '@/store'
 import { Button, useEscapeLayer } from '@/components/ui'
@@ -42,8 +43,8 @@ const STEPS: TourStep[] = [
   {
     id: 'detected',
     target: 'detected',
-    title: 'Detected verses',
-    body: 'Verses heard in the sermon appear here.',
+    get title() { return tr('Detected verses') },
+    get body() { return tr('Verses heard in the sermon appear here.') },
     place: 'right',
     feature: 'bible',
     before: () => useStore.getState().setScreen('verses')
@@ -51,8 +52,8 @@ const STEPS: TourStep[] = [
   {
     id: 'transcript',
     target: 'transcript',
-    title: 'Transcript',
-    body: 'Press Start and the live transcript appears here.',
+    get title() { return tr('Transcript') },
+    get body() { return tr('Press Start and the live transcript appears here.') },
     place: 'left',
     feature: 'bible',
     before: () => useStore.getState().setScreen('verses')
@@ -60,8 +61,8 @@ const STEPS: TourStep[] = [
   {
     id: 'program',
     target: 'program',
-    title: 'Program',
-    body: 'Shows what the congregation sees.',
+    get title() { return tr('Program') },
+    get body() { return tr('Shows what the congregation sees.') },
     place: 'left',
     feature: 'bible',
     before: () => useStore.getState().setScreen('verses')
@@ -69,15 +70,15 @@ const STEPS: TourStep[] = [
   {
     id: 'audience',
     target: 'audience',
-    title: 'Output',
-    body: 'Turns your screens on or off.',
+    get title() { return tr('Output') },
+    get body() { return tr('Turns your screens on or off.') },
     place: 'bottom'
   },
   {
     id: 'library',
     target: 'library',
-    title: 'Library',
-    body: 'Pick a folder or playlist, then click a presentation to load its slides.',
+    get title() { return tr('Library') },
+    get body() { return tr('Pick a folder or playlist, then click a presentation to load its slides.') },
     place: 'right',
     feature: 'slides',
     before: () => {
@@ -92,8 +93,8 @@ const STEPS: TourStep[] = [
   {
     id: 'slides',
     target: 'slides',
-    title: 'Slides',
-    body: `Click a slide to send it live, or ${isMac ? '⌘-click' : 'Ctrl-click'} to select several.`,
+    get title() { return tr('Slides') },
+    get body() { return isMac ? tr('Click a slide to send it live, or ⌘-click to select several.') : tr('Click a slide to send it live, or Ctrl-click to select several.') },
     place: 'left',
     feature: 'slides',
     before: () => {
@@ -107,25 +108,25 @@ const STEPS: TourStep[] = [
   {
     id: 'nav',
     target: 'nav',
-    title: 'Workspaces',
-    body: 'Switch between workspaces here.',
+    get title() { return tr('Workspaces') },
+    get body() { return tr('Switch between workspaces here.') },
     place: 'bottom'
   },
   {
     id: 'search',
     target: 'search',
-    title: 'Search',
+    get title() { return tr('Search') },
     body: (hotkeys) => {
       const key = hotkeyLabel(hotkeys, 'slideSearch')
-      return key ? `Find songs, slides and verses from anywhere with ${key}.` : 'Find songs, slides and verses from anywhere.'
+      return key ? tr('Find songs, slides and verses from anywhere with {key}.', { key }) : tr('Find songs, slides and verses from anywhere.')
     },
     place: 'bottom'
   },
   {
     id: 'account',
     target: 'account',
-    title: 'Settings',
-    body: 'Account, settings and shortcuts are in this menu.',
+    get title() { return tr('Settings') },
+    get body() { return tr('Account, settings and shortcuts are in this menu.') },
     place: 'left'
   }
 ]
@@ -325,7 +326,7 @@ export const ProductTour: React.FC = () => {
   const last = stepFrom(index + 1, 1, features) < 0
 
   return (
-    <div className={s.root} role="dialog" aria-modal="true" aria-label={`Tour: ${step.title}`}>
+    <div className={s.root} role="dialog" aria-modal="true" aria-label={tr('Tour: {title}', { title: step.title })}>
       {/* Four panes around the target leave a real hole, so the highlighted
           control keeps its own colours instead of being tinted. */}
       {rect ? (
@@ -365,7 +366,7 @@ export const ProductTour: React.FC = () => {
         <p className={s.body}>{typeof step.body === 'function' ? step.body(hotkeys) : step.body}</p>
         <div className={s.foot}>
           <button type="button" className={s.skip} onClick={finish}>
-            Skip tour
+            {tr('Skip tour')}
           </button>
           <span className={s.dots} aria-hidden>
             {shown.map((i) => (
@@ -374,11 +375,11 @@ export const ProductTour: React.FC = () => {
           </span>
           {earlier >= 0 && (
             <Button size="sm" onClick={back}>
-              Back
+              {tr('Back')}
             </Button>
           )}
           <Button size="sm" variant="primary" onClick={next}>
-            {last ? 'Done' : 'Next'}
+            {last ? tr('Done') : tr('Next')}
           </Button>
         </div>
       </div>

@@ -1,6 +1,7 @@
 /**
  * Application shell: header, screen routing, global overlays and hotkeys.
  */
+import { tr, trx } from '@shared/i18n'
 import React, { Suspense, useEffect, useRef } from 'react'
 import { useStore } from '@/store'
 import { AppHeader } from '@/components/AppHeader'
@@ -29,6 +30,7 @@ import { QuickEditModal } from '@/overlays/QuickEditModal'
 import { OnboardingModal } from '@/overlays/OnboardingModal'
 import { ProductTour } from '@/overlays/ProductTour'
 import { WhatsNewModal } from '@/overlays/WhatsNewModal'
+import { SermonLanguageModal } from '@/components/SermonLanguage'
 import { AutoFraming } from '@/framing/AutoFraming'
 import { useHotkeys } from '@/hooks/useHotkeys'
 import { ProgramSound } from '@/components/ProgramSound'
@@ -139,11 +141,11 @@ const ScreenBody: React.FC = () => {
   const other = ((): React.ReactNode => {
     switch (screen) {
       case 'verses':
-        return off ? <Disabled name="Bible" /> : <BibleScreen />
+        return off ? <Disabled name={tr('Bible')} /> : <BibleScreen />
       case 'timer':
-        return off ? <Disabled name="Schedule" /> : <ScheduleScreen />
+        return off ? <Disabled name={tr('Schedule')} /> : <ScheduleScreen />
       case 'live':
-        return off ? <Disabled name="Live" /> : <LiveScreen />
+        return off ? <Disabled name={trx('page', 'Live')} /> : <LiveScreen />
       case 'settings':
         return <SettingsScreen />
       default:
@@ -161,7 +163,7 @@ const ScreenBody: React.FC = () => {
         </Suspense>
       )}
       {presentation && !libraryIn && !slidesOff && <Boot />}
-      {presentation && slidesOff && <Disabled name="Presentation" />}
+      {presentation && slidesOff && <Disabled name={tr('Presentation')} />}
     </>
   )
 }
@@ -174,7 +176,7 @@ const Disabled: React.FC<{ name: string }> = ({ name }) => {
   return (
     <div style={{ flex: 1, display: 'grid', placeItems: 'center', color: 'var(--fg-subtle)', gap: 12 }}>
       <div style={{ textAlign: 'center', display: 'flex', flexDirection: 'column', gap: 10 }}>
-        <p style={{ margin: 0 }}>The {name} page is turned off</p>
+        <p style={{ margin: 0 }}>{tr('The {page} page is turned off', { page: name })}</p>
         <button
           type="button"
           onClick={() => setSettingsPage('version')}
@@ -188,7 +190,7 @@ const Disabled: React.FC<{ name: string }> = ({ name }) => {
             cursor: 'pointer'
           }}
         >
-          Turn on in Settings
+          {tr('Turn on in Settings')}
         </button>
       </div>
     </div>
@@ -199,7 +201,7 @@ const Boot: React.FC = () => (
   <div style={{ height: '100%', flex: 1, minHeight: 0, display: 'grid', placeItems: 'center', gap: 12 }}>
     <div style={{ display: 'flex', alignItems: 'center', gap: 10, color: 'var(--fg-subtle)', fontSize: 13 }}>
       <Spinner />
-      Loading your library…
+      {tr('Loading your library…')}
     </div>
   </div>
 )
@@ -229,6 +231,7 @@ const AppInner: React.FC = () => {
    */
   const theme = useStore((s) => s.settings?.ui.theme)
   const onboardingDone = useStore((s) => s.settings?.ui.onboardingDone)
+  const language = useStore((s) => s.language)
   const setOverlay = useStore((s) => s.setOverlay)
 
   useEffect(() => {
@@ -274,7 +277,7 @@ const AppInner: React.FC = () => {
       <Framed>
         <div style={{ height: '100%', display: 'grid', placeItems: 'center', padding: 40 }}>
           <div style={{ maxWidth: 460, textAlign: 'center', display: 'flex', flexDirection: 'column', gap: 12 }}>
-            <h1 style={{ margin: 0, fontSize: 18 }}>AutoSermon could not start</h1>
+            <h1 style={{ margin: 0, fontSize: 18 }}>{tr('AutoSermon could not start')}</h1>
             <p style={{ margin: 0, color: 'var(--fg-muted)', lineHeight: 1.6 }} className="pretty">
               {bootError}
             </p>
@@ -291,7 +294,7 @@ const AppInner: React.FC = () => {
                 fontWeight: 500
               }}
             >
-              Reload
+              {tr('Reload')}
             </button>
           </div>
         </div>
@@ -312,35 +315,39 @@ const AppInner: React.FC = () => {
        */
       style={{ height: '100vh', display: 'flex', flexDirection: 'column', background: 'var(--bg)', overflow: 'hidden' }}
     >
-      {!isMac && <TitleBar />}
-      <AppHeader />
-      <Screens />
-      {/* The right column and the media dock of the Presentation and Bible screens: one of each, for both (sharedPanel). */}
-      <RightRailHost />
-      <MediaDockHost />
+      {/* Everything with words on it, drawn anew when the app's language changes. */}
+      <React.Fragment key={language}>
+        {!isMac && <TitleBar />}
+        <AppHeader />
+        <Screens />
+        {/* The right column and the media dock of the Presentation and Bible screens: one of each, for both (sharedPanel). */}
+        <RightRailHost />
+        <MediaDockHost />
 
-      <AssistantDrawer />
-      {/* Under the slide editor: the assistant can open that one over it. */}
-      <ReflowEditor />
-      <SlideEditor />
-      <OverlayEditor />
-      <StageLayoutEditor />
-      <CommandPalette />
-      <TranslationsModal />
-      <MediaModal />
-      <QuickImportModal />
-      <ImportDialog />
-      <QuickTimerModal />
-      <BackUpModal />
-      <DraftRecoveryModal />
-      <TranscriptHistoryModal />
-      <CompareModal />
-      <ShortcutsModal />
-      <QuickEditModal />
-      <AddSlideDialog />
-      <OnboardingModal />
-      <ProductTour />
-      <WhatsNewModal />
+        <AssistantDrawer />
+        {/* Under the slide editor: the assistant can open that one over it. */}
+        <ReflowEditor />
+        <SlideEditor />
+        <OverlayEditor />
+        <StageLayoutEditor />
+        <CommandPalette />
+        <TranslationsModal />
+        <MediaModal />
+        <QuickImportModal />
+        <ImportDialog />
+        <QuickTimerModal />
+        <BackUpModal />
+        <DraftRecoveryModal />
+        <TranscriptHistoryModal />
+        <CompareModal />
+        <ShortcutsModal />
+        <QuickEditModal />
+        <AddSlideDialog />
+        <OnboardingModal />
+        <ProductTour />
+        <WhatsNewModal />
+        <SermonLanguageModal />
+      </React.Fragment>
       {/* Follows the people in the video inputs with Auto framing on, for every window. */}
       <AutoFraming />
     </div>

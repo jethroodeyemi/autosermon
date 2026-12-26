@@ -6,6 +6,7 @@
  * the platform that no one in the congregation sees. ProPresenter keeps both
  * in one tab, and so does this.
  */
+import { tr } from '@shared/i18n'
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useShallow } from 'zustand/react/shallow'
 import type { Output, ProgramState, StageLayout, Theme } from '@shared/types'
@@ -87,15 +88,15 @@ const StageRowView: React.FC<StageRowProps> = ({
     <span className={r.rowText}>
       <span className={r.rowName}>{o.name}</span>
       <span className={r.rowSub} data-stage-layout-name="">
-        {layout?.name ?? 'No layout'}
-        {o.enabled ? '' : ' · off'}
+        {layout?.name ?? tr('No layout')}
+        {o.enabled ? '' : ` · ${tr('off')}`}
       </span>
     </span>
     <button
       type="button"
       className={r.rowEdit}
-      title="Layout"
-      aria-label={`Layout for ${o.name}`}
+      title={tr('Layout')}
+      aria-label={tr('Layout for {name}', { name: o.name })}
       data-stage-layout-picker={o.id}
       onClick={(e) => onPick(e, o)}
     >
@@ -143,7 +144,7 @@ export const StageTab: React.FC = () => {
 
   const switchLayout = (o: Output, layoutId: string): void => {
     void window.autosermon['program:stageLayout'](o.id, layoutId).catch((err: unknown) =>
-      push('error', `Could not change ${o.name}. ${errorText(err)}`)
+      push('error', tr('Could not change {name}. {reason}', { name: o.name, reason: errorText(err) }))
     )
   }
 
@@ -156,7 +157,7 @@ export const StageTab: React.FC = () => {
         onSelect: () => switchLayout(o, l.id)
       })),
       { sep: true },
-      { label: 'Edit layout…', onSelect: () => openStageEditor(current?.id ?? null, o.id) }
+      { label: tr('Edit layout…'), onSelect: () => openStageEditor(current?.id ?? null, o.id) }
     ]
   }
 
@@ -170,24 +171,24 @@ export const StageTab: React.FC = () => {
   return (
     <>
       <div className={r.toolbar}>
-        <span className={r.toolbarLabel}>Screens</span>
+        <span className={r.toolbarLabel}>{tr('Screens')}</span>
         <button
           type="button"
           className={r.iconBtn}
-          title="Edit stage layouts"
+          title={tr('Edit stage layouts')}
           data-stage-edit=""
           onClick={() => openStageEditor(firstLayout, screens[0]?.id ?? null)}
         >
-          Edit
+          {tr('Edit')}
         </button>
       </div>
 
       <div className={r.body}>
         {screens.length === 0 ? (
           <div className={r.empty} data-stage-empty="">
-            <p style={{ margin: '0 0 10px' }}>No stage screens</p>
+            <p style={{ margin: '0 0 10px' }}>{tr('No stage screens')}</p>
             <Button size="sm" onClick={() => setSettingsPage('display', 'Screens')}>
-              Open Outputs
+              {tr('Open Outputs')}
             </Button>
           </div>
         ) : (
@@ -255,7 +256,7 @@ const StageMessageBox: React.FC = () => {
 
   const send = (words: string | null): void => {
     void window.autosermon['program:stageMessage'](words).catch((err: unknown) =>
-      push('error', `Could not change the stage message. ${errorText(err)}`)
+      push('error', tr('Could not change the stage message. {reason}', { reason: errorText(err) }))
     )
   }
 
@@ -266,13 +267,13 @@ const StageMessageBox: React.FC = () => {
 
   return (
     <div className={r.stageMessage} data-stage-message-box="" data-stage-message-up={up ? 'true' : undefined}>
-      <span className={r.stageMessageHead}>Stage message</span>
+      <span className={r.stageMessageHead}>{tr('Stage message')}</span>
       <textarea
         ref={field}
         className={r.textarea}
         value={text}
-        aria-label="Stage message"
-        placeholder="Time up"
+        aria-label={tr('Stage message')}
+        placeholder={tr('Time up')}
         maxLength={500}
         onChange={(e) => edit(e.target.value)}
         onKeyDown={(e) => {
@@ -282,13 +283,13 @@ const StageMessageBox: React.FC = () => {
           }
         }}
       />
-      <span className={r.hint}>Shows on stage screens with a message box</span>
+      <span className={r.hint}>{tr('Shows on stage screens with a message box')}</span>
       <span className={r.inline} style={{ justifyContent: 'flex-end' }}>
         <Button size="sm" disabled={!up} onClick={() => send(null)}>
-          Hide
+          {tr('Hide')}
         </Button>
         <Button size="sm" variant="primary" disabled={!text.trim()} onClick={show}>
-          Show
+          {tr('Show')}
         </Button>
       </span>
     </div>

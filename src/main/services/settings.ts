@@ -8,6 +8,7 @@
  * with the OS keychain via `safeStorage`, and only a boolean `hasKey` ever
  * crosses IPC.
  */
+import { APP_LANGUAGES, tr } from '../../shared/i18n'
 import { dialog, safeStorage } from 'electron'
 import { mkdir, readFile, unlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -522,7 +523,7 @@ function warnPlaintextOnce(): void {
   if (warnedPlaintext) return
   warnedPlaintext = true
   log.warn('settings: OS encryption unavailable — API keys are stored unencrypted')
-  ctxRef?.toast('warn', 'No secure keychain is available. AI keys are stored unencrypted.')
+  ctxRef?.toast('warn', tr('No secure keychain is available. AI keys are stored unencrypted.'))
 }
 
 /** Re-encode every stored value when the encryption mode changes. */
@@ -552,8 +553,8 @@ async function persistSecrets(): Promise<void> {
     await write
   } catch (err) {
     log.error('settings: could not write secrets.json', err)
-    ctxRef?.toast('error', 'Could not save the API key to disk.')
-    throw new Error('Could not save the API key to disk.')
+    ctxRef?.toast('error', tr('Could not save the API key to disk.'))
+    throw new Error(tr('Could not save the API key to disk.'))
   }
 }
 
@@ -650,7 +651,7 @@ function saveNow(): Promise<void> {
     .then(() => writeJsonAtomic(file, snapshot))
     .catch((err) => {
       log.error('settings: could not write settings.json', err)
-      ctxRef?.toast('error', 'Could not save settings to disk.')
+      ctxRef?.toast('error', tr('Could not save settings to disk.'))
     })
   return writeChain
 }
@@ -726,6 +727,8 @@ const RANGES: Array<{ path: string[]; lo: number; hi: number }> = [
 
 /** String fields that may only hold one of a fixed set. */
 const ENUMS: Array<{ path: string[]; values: readonly string[] }> = [
+  { path: ['appLanguage'], values: ['system', ...APP_LANGUAGES.map((l) => l.value)] },
+  { path: ['libraryLanguage'], values: ['', ...APP_LANGUAGES.map((l) => l.value)] },
   { path: ['ui', 'theme'], values: ['dark', 'light'] },
   { path: ['ui', 'view'], values: ['grid', 'list'] },
   { path: ['ui', 'powerPointImport'], values: POWERPOINT_IMPORTS },
@@ -1033,9 +1036,9 @@ function exportPayload(): Record<string, unknown> {
 async function exportSettings(ctx: ServiceContext): Promise<SaveDialogResult> {
   const stamp = new Date().toISOString().slice(0, 10)
   const options = {
-    title: 'Export settings',
+    title: tr('Export settings'),
     defaultPath: `autosermon-settings-${stamp}.json`,
-    filters: [{ name: 'AutoSermon settings', extensions: ['json'] }]
+    filters: [{ name: tr('AutoSermon settings'), extensions: ['json'] }]
   }
   // Under the E2E harness nobody can answer an OS dialog, so it would block
   // the main process until the test timed out. Write somewhere deterministic
@@ -1054,11 +1057,11 @@ async function exportSettings(ctx: ServiceContext): Promise<SaveDialogResult> {
 
   try {
     await writeJsonAtomic(target, exportPayload())
-    ctx.toast('success', 'Settings exported.')
+    ctx.toast('success', tr('Settings exported.'))
     return { canceled: false, path: target }
   } catch (err) {
     log.error('settings: export failed', err)
-    ctx.toast('error', 'Could not write the settings file.')
+    ctx.toast('error', tr('Could not write the settings file.'))
     return { canceled: true, path: null }
   }
 }
@@ -1071,9 +1074,9 @@ async function importSettings(
 
   if (!file) {
     const options = {
-      title: 'Import settings',
+      title: tr('Import settings'),
       properties: ['openFile' as const],
-      filters: [{ name: 'AutoSermon settings', extensions: ['json'] }]
+      filters: [{ name: tr('AutoSermon settings'), extensions: ['json'] }]
     }
     const win = ctx.mainWindow()
     const result = win ? await dialog.showOpenDialog(win, options) : await dialog.showOpenDialog(options)
@@ -1085,19 +1088,19 @@ async function importSettings(
     const parsed: unknown = JSON.parse(await readFile(file, 'utf8'))
     const candidate = isRecord(parsed) && looksLikeSettings(parsed.settings) ? parsed.settings : parsed
     if (!looksLikeSettings(candidate)) {
-      const error = 'That is not an AutoSermon settings file.'
+      const error = tr('That is not an AutoSermon settings file.')
       ctx.toast('error', error)
       return { ok: false, error }
     }
     await replaceAll(migrateSettings({ ...candidate }))
     await flush()
-    ctx.toast('success', 'Settings imported.')
+    ctx.toast('success', tr('Settings imported.'))
     log.info(`settings: imported from ${file}`)
     return { ok: true }
   } catch (err) {
     const error = err instanceof Error ? err.message : String(err)
     log.error('settings: import failed', err)
-    ctx.toast('error', 'Could not read that settings file.')
+    ctx.toast('error', tr('Could not read that settings file.'))
     return { ok: false, error }
   }
 }
@@ -1121,7 +1124,7 @@ const mod: ServiceModule = {
 
     ctx.handle('settings:reset', async () => {
       const next = await active.reset()
-      ctx.toast('success', 'Settings restored to defaults.')
+      ctx.toast('success', tr('Settings restored to defaults.'))
       return next
     })
 

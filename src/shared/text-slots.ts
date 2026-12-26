@@ -40,12 +40,17 @@ export const normalName = (name: string): string =>
     .replace(/[\s_\-.]+/g, ' ')
     .trim()
 
-/** What a name says a box is, checked in this order: a subtitle is not a title. */
+/**
+ * What a name says a box is, checked in this order: a subtitle is not a title.
+ * Then the same in the app's other languages, those that start or end in a
+ * letter outside a to z with no word edges: the browser display's script has
+ * these too, and an old television's browser knows no others.
+ */
 const ROLE_WORDS: ReadonlyArray<readonly [TextRole, RegExp]> = [
-  ['subtitle', /\b(sub ?titles?|sub ?headings?|tag ?line|strap ?line)\b/],
-  ['title', /\b(titles?|headings?|header|headline)\b/],
-  ['reference', /\b(ref|refs|reference|references|citation|attribution|source|credit)\b/],
-  ['text', /\b(text|texts|body|lyrics?|words|content|main|verses?|scripture|points?|notes?|paragraph)\b/]
+  ['subtitle', /\b(sub ?titles?|sub ?headings?|tag ?line|strap ?line|sub ?t[íi]tulos?|sous ?titres?|untertitel|sottotitol[oi]|ondertitels?|subtitlu|sub ?judul|kichwa kidogo)\b|podtytu|подзаголов|부제|副标题|副標題|サブタイトル|副題|phụ đề/],
+  ['title', /\b(titles?|headings?|header|headline|t[íi]tulos?|encabezado|titres?|titel|titol[oi]|titlu|judul|pamagat|kichwa)\b|überschrift|tytuł|nagłów|заголов|제목|标题|標題|タイトル|見出し|tiêu đề/],
+  ['reference', /\b(ref|refs|reference|references|citation|attribution|source|credit|refer[eê]ncias?|cita|fuente|fonte|r[ée]f[ée]rences?|referenz|quelle|riferimento|referentie|bron|referin[țţt][ăa]?|referensi|rujukan|sanggunian|marejeo)\b|odnośnik|źródło|ссылк|источник|출처|참조|出处|出處|引用|参照|出典|tham chiếu/],
+  ['text', /\b(text|texts|body|lyrics?|words|content|main|verses?|scripture|points?|notes?|paragraph|textos?|letra|vers[íi]culos?|textes?|paroles|versets?|liedtext|testo|testi|versett[oi]|tekst|verzen|versetul|werset|teks|ayat|teksto|talata|maandishi|mstari)\b|текст|слова|стих|텍스트|본문|가사|구절|文本|正文|歌词|歌詞|经文|經文|テキスト|本文|văn bản|lời|câu gốc/]
 ]
 
 /** The same words as patterns, for a page that cannot import them (the browser display's script). */

@@ -7,6 +7,7 @@
  * input layer, beneath the media, and the Audio tab's player: a track from
  * the media library, played on this computer, with its transport.
  */
+import { tr } from '../../../../../shared/i18n'
 import { makeId } from '@shared/defaults'
 import { VIDEO_INPUT_RESOLUTIONS } from '@shared/inputs'
 import { FRAMING_ZOOM_MAX, WHOLE_PICTURE, coerceFraming } from '@shared/framing'
@@ -18,7 +19,7 @@ import { ActionError, type ActionEnv, type ActionSpec } from '../types'
 
 type Inputs = Settings['inputs']
 
-const inputsLink = (tab: 'Video' | 'Audio'): ReturnType<typeof link> => link('Settings', { kind: 'settings', page: 'inputs', tab })
+const inputsLink = (tab: 'Video' | 'Audio'): ReturnType<typeof link> => link(tr('Settings'), { kind: 'settings', page: 'inputs', tab })
 
 const inputsOf = (env: ActionEnv): Inputs => env.ctx.settings().inputs ?? { video: [], audio: [] }
 
@@ -109,7 +110,7 @@ export const inputActions: ActionSpec[] = [
       if (a.kind === 'audio') {
         const made: AudioInput = { id: makeId(), name: String(a.name ?? '').trim() || `Audio input ${inputs.audio.length + 1}`, device }
         await patchInputs(env, 'audio', { ...inputs, audio: [...inputs.audio, made] })
-        return { summary: `Added the audio input ${q(made.name)}`, data: { inputId: made.id }, link: inputsLink('Audio') }
+        return { summary: tr('Added the audio input {name}', { name: q(made.name) }), data: { inputId: made.id }, link: inputsLink('Audio') }
       }
       const made: VideoInput = {
         id: makeId(),
@@ -123,7 +124,7 @@ export const inputActions: ActionSpec[] = [
       const framing = reframed(a, undefined)
       if (framing) made.framing = framing
       await patchInputs(env, 'video', { ...inputs, video: [...inputs.video, made] })
-      return { summary: `Added the video input ${q(made.name)}`, data: { inputId: made.id }, link: inputsLink('Video') }
+      return { summary: tr('Added the video input {name}', { name: q(made.name) }), data: { inputId: made.id }, link: inputsLink('Video') }
     }
   },
   {
@@ -147,7 +148,7 @@ export const inputActions: ActionSpec[] = [
         if (!name && !device) throw new ActionError('Nothing to change: give a name or a device.')
         const next = { ...found.input, ...(name ? { name } : {}), ...moved }
         await patchInputs(env, 'audio', { ...inputs, audio: inputs.audio.map((x) => (x.id === next.id ? next : x)) })
-        return { summary: `Updated the audio input ${q(next.name)}`, link: inputsLink('Audio') }
+        return { summary: tr('Updated the audio input {name}', { name: q(next.name) }), link: inputsLink('Audio') }
       }
       const next: VideoInput = {
         ...found.input,
@@ -165,7 +166,7 @@ export const inputActions: ActionSpec[] = [
       }
       if (JSON.stringify(next) === JSON.stringify(found.input)) throw new ActionError('Nothing to change: give at least one field.')
       await patchInputs(env, 'video', { ...inputs, video: inputs.video.map((x) => (x.id === next.id ? next : x)) })
-      return { summary: `Updated the video input ${q(next.name)}`, link: inputsLink('Video') }
+      return { summary: tr('Updated the video input {name}', { name: q(next.name) }), link: inputsLink('Video') }
     }
   },
   {
@@ -185,10 +186,10 @@ export const inputActions: ActionSpec[] = [
           video: inputs.video.map((v) => (v.audioInputId === found.input.id ? { ...v, audioInputId: null } : v)),
           audio: inputs.audio.filter((x) => x.id !== found.input.id)
         })
-        return { summary: `Removed the audio input ${q(found.input.name)}`, link: inputsLink('Audio') }
+        return { summary: tr('Removed the audio input {name}', { name: q(found.input.name) }), link: inputsLink('Audio') }
       }
       await patchInputs(env, 'video', { ...inputs, video: inputs.video.filter((x) => x.id !== found.input.id) })
-      return { summary: `Removed the video input ${q(found.input.name)}`, link: inputsLink('Video') }
+      return { summary: tr('Removed the video input {name}', { name: q(found.input.name) }), link: inputsLink('Video') }
     }
   },
 
@@ -205,7 +206,7 @@ export const inputActions: ActionSpec[] = [
     async run(a, env) {
       const input = R.videoInput(env, a.input)
       await env.ctx.invoke('program:showVideoInput', input.id)
-      return { summary: `Put ${q(input.name)} on the video input layer` }
+      return { summary: tr('Put {name} on the video input layer', { name: q(input.name) }) }
     }
   },
 
@@ -224,7 +225,7 @@ export const inputActions: ActionSpec[] = [
       if (asset.kind !== 'audio') throw new ActionError(`${q(asset.name)} is ${asset.kind === 'image' ? 'a picture' : 'a video'}: show_media puts it on the screens.`)
       const queue = Array.isArray(a.queue) ? await Promise.all(a.queue.map(async (ref) => (await R.media(env, ref)).id)) : undefined
       await env.ctx.invoke('program:playAudio', asset.id, queue)
-      return { summary: `Playing ${q(asset.name)}` }
+      return { summary: tr('Playing {name}', { name: q(asset.name) }) }
     }
   },
   {
@@ -258,15 +259,15 @@ export const inputActions: ActionSpec[] = [
               : { action: action as 'play' }
       await env.ctx.invoke('program:audioTransport', command)
       const said: Record<string, string> = {
-        play: 'Playing the audio',
-        pause: 'Paused the audio',
-        next: 'Next track',
-        previous: 'Previous track',
-        seek: `Moved the audio to ${a.seconds} s`,
-        volume: `Audio volume ${Math.round((a.level as number) * 100)}%`,
-        repeat: a.on ? 'The audio repeats' : 'The audio stops at the end'
+        play: tr('Playing the audio'),
+        pause: tr('Paused the audio'),
+        next: tr('Next track'),
+        previous: tr('Previous track'),
+        seek: tr('Moved the audio to {seconds} s', { seconds: Number(a.seconds) }),
+        volume: tr('Audio volume {percent}%', { percent: Math.round((a.level as number) * 100) }),
+        repeat: a.on ? tr('The audio repeats') : tr('The audio stops at the end')
       }
-      return { summary: said[action] ?? 'Done' }
+      return { summary: said[action] ?? tr('Done') }
     }
   }
 ]

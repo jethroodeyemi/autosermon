@@ -42,6 +42,8 @@
  */
 import type { SegmentKind } from '@shared/types'
 import { tagBlock, tagWindow, type TagBlock, type TagWindow } from '../transcription/sound-tags'
+import { folded, isUnspaced, spaced } from '@shared/words'
+import { heardWords, wordsHeard, type Lexicon } from './heard-words'
 import TRAINED from './session-model.json'
 
 export type SessionClass = 'sing' | 'pray' | 'talk' | 'word' | 'close' | 'pre'
@@ -143,8 +145,9 @@ export interface Trained {
 /*
  * The word lists, as the study measured them (tests/asr/sessions/model2.mjs).
  * Counted, not just matched: three prayer phrases in ten seconds is prayer.
+ * Another language's are in heard-words.ts.
  */
-const LEXICONS: Record<string, RegExp> = {
+const LEXICONS: Record<Exclude<Lexicon, 'greet'>, RegExp> = {
   pray: /\b(?:let us pray|let's pray|we pray|i pray|pray(?:ing|ed)?|jesus'? (?:mighty |precious )?name|in the name of jesus|amen|heavenly father|father|we (?:decree|declare)|i (?:decree|declare)|holy spirit|thank you (?:lord|jesus|father))\b/gi,
   talk: /\b(?:good morning|welcome|first time|visitors?|guests?|announcements?|birthdays?|anniversar\w+|program\w*|meeting|saturday|friday|p\.?\s?m\b|ushers?|envelopes?|online|platform|register\w*|department\w*|budget|offering|tithes?|giving|donat\w+|seated|clap|on your feet|please|choir|thank you)\b/gi,
   word: /\b(?:the bible says|bible|scriptures?|chapters?|verses?|book of|turn (?:with me )?to|the text|my message|the message|title|topic|sermon|preach\w*|points?|number (?:one|two|three)|firstly|secondly|thirdly|beloved|listen|story|church)\b/gi,
@@ -157,6 +160,11 @@ const GREET =
   /\b(?:good morning|good afternoon|good evening|praise the lord|let us pray|let's pray|shall we pray|let us bow|bow (?:our|your) heads?|can we (?:all )?(?:stand|rise|be seated|bow|sit)|please (?:stand|be seated|rise|sit)|be seated|have (?:your|our) seats?|on (?:your|our) feet|welcome)\b/gi
 
 const count = (re: RegExp, text: string): number => (text.match(re) ?? []).length
+/** How many of a list's phrases a text has, in the language of the service. */
+const said = (list: Lexicon, text: string): number => {
+  const words = heardWords()
+  return words ? words.count(list, text) : count(list === 'greet' ? GREET : LEXICONS[list], text)
+}
 const bin3 = (n: number): number => (n <= 0 ? 0 : n === 1 ? 1 : 2)
 /**
  * The greetings in a window (tests/asr/sessions/model2.mjs greetOf): with
@@ -165,7 +173,7 @@ const bin3 = (n: number): number => (n <= 0 ? 0 : n === 1 ? 1 : 2)
  */
 const greetBin = (window: HeardWindow, p: Record<string, number>): number => {
   if (p.greetSpoken && window.voiced > window.speech) return 0
-  return bin3(count(GREET, window.text))
+  return bin3(said('greet', window.text))
 }
 /** How far the sound moved: not known, small, some, large. */
 const shiftBin = (shift: number | null): number => (shift === null ? 0 : shift < 0.6 ? 1 : shift < 0.9 ? 2 : 3)
@@ -216,8 +224,7 @@ const FEATURES: Record<string, (w: InContext) => number> = {
   lyric: (w) => (w.lyric >= 2 ? 1 : 0),
   followed: (w) => (w.followed > 0 ? 1 : 0),
   refs: (w) => (w.refs > 0 ? 1 : 0),
-  ...Object.fromEntries(Object.entries(LEXICONS).map(([k, re]) => [k, (w: InContext) => Math.min(count(re, w.text), 3) / 3])),
-  greet: (w) => Math.min(count(GREET, w.text), 3) / 3
+  ...Object.fromEntries(([...Object.keys(LEXICONS), 'greet'] as Lexicon[]).map((list) => [list, (w: InContext) => Math.min(said(list, w.text), 3) / 3]))
 }
 
 const logAdd = (a: number, b: number): number =>
@@ -755,16 +762,23 @@ const TURN_MIN_BLOCKS = 2
 const TURN_LAST_BLOCKS = 10
 const TURN_BACK_SECONDS = 600
 
-/** A text's word triples as the study counted them: lower case, letters and apostrophes only, apostrophes dropped. */
+/** Characters of Chinese or Japanese that say as much as three words. */
+const TRIPLE_CHARACTERS = 5
+
+/**
+ * A text's word triples as the study counted them: lower case, letters and
+ * apostrophes only, apostrophes dropped. In a service that is not in English
+ * the letters are any alphabet's.
+ */
 export const wordTriples = (text: string): string[] => {
-  const words = text
-    .toLowerCase()
-    .replace(/[^a-z' ]+/g, ' ')
+  const english = !heardWords()
+  const words = (english ? text.toLowerCase().replace(/[^a-z' ]+/g, ' ') : folded(spaced(text)).replace(/[^\p{L}\p{M}' ]+/gu, ' '))
     .replace(/'/g, '')
     .split(/\s+/)
     .filter(Boolean)
+  const size = !english && isUnspaced(text) ? TRIPLE_CHARACTERS : 3
   const out: string[] = []
-  for (let i = 0; i + 3 <= words.length; i += 1) out.push(words.slice(i, i + 3).join(' '))
+  for (let i = 0; i + size <= words.length; i += 1) out.push(words.slice(i, i + size).join(' '))
   return out
 }
 
@@ -950,7 +964,7 @@ export class RoomWindows {
     const trimmed = text.trim()
     if (!trimmed) return
     const w = this.at(this.indexOf(atSeconds))
-    w.words += trimmed.split(/\s+/).length
+    w.words += wordsHeard(trimmed)
     w.text.push(trimmed)
     w.refs += refs
   }
@@ -968,8 +982,9 @@ export class RoomWindows {
     }
     for (const [index, group] of groups) {
       const w = this.at(index)
-      w.words += group.length
-      w.text.push(group.join(' '))
+      const text = group.join(' ')
+      w.words += wordsHeard(text)
+      w.text.push(text)
     }
     this.at(this.indexOf(words[words.length - 1][1])).refs += refs
   }

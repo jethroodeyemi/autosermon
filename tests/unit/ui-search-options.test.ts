@@ -3,7 +3,7 @@
  * See src/renderer/src/components/ui/searchOptions.ts.
  */
 import { describe, expect, it } from 'vitest'
-import { filterOptions, norm, optionHeadings, searchKeys, type SearchOption } from '@/components/ui/searchOptions'
+import { filterOptions, optionHeadings, searchKeys, type SearchOption } from '@/components/ui/searchOptions'
 
 const none: SearchOption = { value: '', label: 'None' }
 const options: SearchOption[] = [
@@ -37,8 +37,19 @@ describe('filterOptions', () => {
     expect(filterOptions(changed, 'echo').map((o) => o.value)).toEqual(['e'])
   })
 
-  it('folds accents the way it always has', () => {
-    expect(norm('Évening Café')).toBe('evening cafe')
+  it('finds a name whose accents are typed, left off, or written as signs of their own (a Mac file name)', () => {
+    const named: SearchOption[] = [
+      { value: 'es', label: 'Canción de alabanza' },
+      { value: 'mac', label: 'Canción de alabanza'.normalize('NFD') },
+      { value: 'ko', label: '주기도문'.normalize('NFD') },
+      { value: 'tw', label: '詩歌' }
+    ]
+    for (const typed of ['cancion', 'Canción', 'CANCIÓN'.normalize('NFD')]) {
+      expect(filterOptions(named, typed).map((o) => o.value), typed).toEqual(['es', 'mac'])
+    }
+    expect(filterOptions(named, '주기도').map((o) => o.value)).toEqual(['ko'])
+    // Typed in the simplified signs, the name in the traditional ones.
+    expect(filterOptions(named, '诗歌').map((o) => o.value)).toEqual(['tw'])
   })
 })
 

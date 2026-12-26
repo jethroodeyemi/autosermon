@@ -14,7 +14,9 @@
  *     the service passes in. Kept behind a callback so this module stays free of
  *     the 61 MB index and the two can be tested apart.
  */
-import { parseReferences } from './parser'
+import { simplified } from '@shared/chinese'
+import { folded, isUnspaced, otherScriptWord, runPairs } from '@shared/words'
+import { searchedReferences } from './parser'
 import { log } from '../../log'
 import { MAX_RESIDENT, indexReady } from './embed'
 import { rerankParaphrase } from './rerank'
@@ -33,10 +35,27 @@ const DIGIT_9 = 57
 const APOSTROPHE = 39
 const RIGHT_QUOTE = 8217
 
-const isWordChar = (code: number): boolean =>
+/** Characters past the English letters, as a word holds them: 'é' is 'e'; '' for an accent on its own; null for anything no word holds. */
+const others = new Map<number, string | null>()
+const foldedChar = (code: number): string | null => {
+  let held = others.get(code)
+  if (held === undefined) {
+    const char = String.fromCharCode(code)
+    held = /\p{M}/u.test(char) ? '' : /[\p{L}\p{N}]/u.test(char) ? folded(char) : null
+    others.set(code, held)
+  }
+  return held
+}
+
+const isPlainChar = (code: number): boolean =>
   (code >= LOWER_A && code <= LOWER_Z) ||
   (code >= UPPER_A && code <= UPPER_Z) ||
   (code >= DIGIT_0 && code <= DIGIT_9)
+
+const isWordChar = (code: number): boolean => isPlainChar(code) || (code > 127 && foldedChar(code) !== null)
+
+/** A character of a script written with no spaces, whose words are found another way. */
+const isRunChar = (code: number): boolean => code >= 0x2e80 && isUnspaced(String.fromCharCode(code))
 
 /**
  * Light stemmer, deliberately shared by every tier so a query and a verse fold
@@ -44,6 +63,8 @@ const isWordChar = (code: number): boolean =>
  * and "loves" all collapse onto one term.
  */
 export const stem = (raw: string): string => {
+  const other = otherScriptWord(raw)
+  if (other !== null) return other || raw
   let w = raw
   // The plural comes off first, so a plural gerund still reaches the verb
   // stem: "beginnings" -> "beginning" -> "beginn", matching "beginning".
@@ -76,11 +97,26 @@ export const scanTokens = (text: string, visit: (word: string, start: number, en
     while (i < len && !isWordChar(text.charCodeAt(i))) i++
     if (i >= len) break
     const start = i
+    if (isRunChar(text.charCodeAt(i))) {
+      // A space inside the run is not a gap: some Bibles put one round every name, and what is heard has one round every character.
+      let run = ''
+      const from: number[] = []
+      while (i < len) {
+        if (isRunChar(text.charCodeAt(i))) {
+          run += text[i]
+          from.push(i++)
+        } else if (text[i] === ' ' && i + 1 < len && isRunChar(text.charCodeAt(i + 1))) i++
+        else break
+      }
+      for (const { word, at } of runPairs(simplified(run))) visit(word, from[at]!, from[at + word.length - 1]! + 1)
+      continue
+    }
     let word = ''
     while (i < len) {
       const code = text.charCodeAt(i)
       if (isWordChar(code)) {
-        word += String.fromCharCode(code >= UPPER_A && code <= UPPER_Z ? code + 32 : code)
+        if (isRunChar(code)) break
+        word += code > 127 ? foldedChar(code) : String.fromCharCode(code >= UPPER_A && code <= UPPER_Z ? code + 32 : code)
         i++
         continue
       }
@@ -441,31 +477,46 @@ export const textSearch = (
     const list = index.postings.get(term)
     if (list && list.length > 0) lists.push(list)
   }
+  // One character of Chinese or Japanese is no pair to look up: the verses that have it, read through.
+  if (lists.length === 0 && query.words.length === 1 && isUnspaced(query.words[0]!) && query.words[0]!.length === 1) {
+    const wanted = query.words[0]!
+    const found: SearchResult[] = []
+    for (let row = 0; row < doc.verses.length && found.length < options.limit; row++) {
+      const at = doc.verses[row]!.t.indexOf(wanted)
+      const verse = at < 0 ? null : store.verseFromRow(doc, row)
+      if (verse) found.push({ verse, score: 100, highlights: [[at, at + 1]], matchedBy: 'text' })
+    }
+    return found
+  }
   if (lists.length === 0) return []
   lists.sort((a, b) => a.length - b.length)
 
-  // Count how many terms each candidate row carries, starting from the rarest.
-  const seed = lists[0]
-  const scan = Math.min(seed.length, MAX_CANDIDATES * 4)
-  const rows: number[] = []
-  const hits: number[] = []
-  for (let i = 0; i < scan; i++) {
-    const row = seed[i]
-    let count = 1
-    for (let j = 1; j < lists.length; j++) if (contains(lists[j], row)) count++
-    rows.push(row)
-    hits.push(count)
-  }
-
   const required = lists.length
   const minimum = required > 2 ? Math.ceil(required * 0.6) : required
-  const candidates: number[] = []
-  for (let i = 0; i < rows.length && candidates.length < MAX_CANDIDATES; i++) {
-    if (hits[i] >= required) candidates.push(rows[i])
-  }
-  if (candidates.length < options.limit && minimum < required) {
-    for (let i = 0; i < rows.length && candidates.length < MAX_CANDIDATES; i++) {
-      if (hits[i] >= minimum && hits[i] < required) candidates.push(rows[i])
+  let candidates: number[] = []
+  /*
+   * The rarest word is where the looking starts. A word cut short as it is
+   * typed or heard ("against my peop") can be another, rarer word that is in
+   * none of the verses meant, so with nothing found the next rarest is tried.
+   */
+  for (let from = 0; from < Math.min(3, required - minimum + 1) && candidates.length === 0; from++) {
+    // Count how many terms each candidate row carries.
+    const seed = lists[from]!
+    const scan = Math.min(seed.length, MAX_CANDIDATES * 4)
+    const rows: number[] = []
+    const hits: number[] = []
+    for (let i = 0; i < scan; i++) {
+      const row = seed[i]!
+      let count = 1
+      for (let j = 0; j < lists.length; j++) if (j !== from && contains(lists[j]!, row)) count++
+      rows.push(row)
+      hits.push(count)
+    }
+    candidates = rows.filter((_, i) => hits[i]! >= required).slice(0, MAX_CANDIDATES)
+    if (candidates.length < options.limit && minimum < required) {
+      for (let i = 0; i < rows.length && candidates.length < MAX_CANDIDATES; i++) {
+        if (hits[i]! >= minimum && hits[i]! < required) candidates.push(rows[i]!)
+      }
     }
   }
   if (candidates.length === 0) return []
@@ -573,7 +624,7 @@ export const referenceResults = (
   text: string,
   limit: number
 ): SearchResult[] => {
-  const refs = parseReferences(text)
+  const refs = searchedReferences(text)
   if (refs.length === 0) return []
   const out: SearchResult[] = []
   const seen = new Set<string>()

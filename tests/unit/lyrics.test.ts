@@ -37,6 +37,40 @@ const NOTICES = [
 ]
 const RUNNING_ORDER = ['10:00 Welcome\n10:05 Praise\n10:30 Notices', '10:40 Sermon\n11:20 Response\n11:30 Close']
 
+/** The same in languages whose words have no spaces between them, and in Korean, whose words are long. */
+const ELSEWHERE: Record<string, { song: string[]; sermon: string[]; notices: string[] }> = {
+  Chinese: {
+    song: ['清晨我要歌唱你的慈爱\n黑夜我要述说你的信实', '你是高山上的磐石\n你是深谷里的泉源', '万民都要来敬拜你\n大地都要向你欢呼', '哈利路亚 哈利路亚\n我的心永远赞美你'],
+    sermon: [
+      '在坚固的根基上建造',
+      '根基是在风暴来临之前很久就选定的。建造的人先挖到磐石，然后才考虑墙壁怎样砌起来。',
+      '一、深挖\n二、安放基石\n三、检验墙壁',
+      '每一座房子都要经历同样的风暴，能站立得住的，是与那不动摇的磐石紧紧相连的。'
+    ],
+    notices: ['秋季野餐\n6月14日星期六 12:00\n请带椅子和一道菜', '青年义卖\n6月22日主日崇拜后\n票价：20元', '祷告行走\n早上7:30在北门集合']
+  },
+  Japanese: {
+    song: ['朝ごとに あなたを歌います\n夜ごとに 恵みを数えます', 'あなたは高い山の岩\nあなたは深い谷の泉', 'すべての国よ 主をたたえよ\nすべての地よ 喜び歌え', 'ハレルヤ ハレルヤ\n私の心は主をほめます'],
+    sermon: [
+      '堅い土台の上に建てる',
+      '土台は嵐が来るずっと前に選ばれます。建てる人はまず岩まで掘り下げ、それから初めて壁のことを考えるのです。',
+      '1．深く掘る\n2．石を据える\n3．壁を確かめる',
+      '嵐はどの家にも同じように吹きつけます。立ち続けるものは、動かない岩につながれていたのです。'
+    ],
+    notices: ['秋のピクニック\n6月14日（土）12:00\n椅子と一品をお持ちください', '青年会バザー\n6月22日 礼拝後\n入場料：500円', '祈りの散歩\n午前7:30 北門に集合']
+  },
+  Korean: {
+    song: ['아침마다 주의 사랑 노래하고\n밤마다 주의 은혜 전하리라', '주는 높은 산의 반석이시요\n주는 깊은 골짜기의 샘이시라', '모든 민족 주를 경배하고\n온 땅이여 주께 외치어라', '할렐루야 할렐루야\n내 마음 주를 찬양하네'],
+    sermon: [
+      '굳건한 기초 위에 세우기',
+      '기초는 폭풍이 오기 오래 전에 선택됩니다. 집을 짓는 사람은 먼저 반석까지 파고 내려가고 그 다음에야 벽을 생각합니다.',
+      '1. 깊이 파라\n2. 돌을 놓으라\n3. 벽을 시험하라',
+      '폭풍은 모든 집을 똑같이 시험합니다. 서 있는 것은 움직이지 않는 것에 연결되어 있었습니다.'
+    ],
+    notices: ['가을 소풍\n6월 14일 토요일 12:00\n의자와 음식 하나를 가져오세요', '청년부 바자회\n6월 22일 예배 후\n입장료: 5,000원', '기도 산책\n오전 7:30 북문에서 만남']
+  }
+}
+
 const words = (texts: string[], group?: string): Array<{ text: string; group?: string }> => texts.map((text) => ({ text, ...(group ? { group } : {}) }))
 const item = (texts: string[], over: Partial<ServiceItem> = {}): ServiceItem => ({ id: 'i', kind: 'presentation', name: 'Item', slides: texts.map((t) => textSlide(t)), ...over }) as ServiceItem
 
@@ -64,6 +98,14 @@ describe('words that read as lyrics', () => {
     ['nothing at all', ['', '  ']]
   ])('not %s', (_what, texts) => {
     expect(readsAsLyrics(words(texts))).toBe(false)
+  })
+
+  it.each(Object.entries(ELSEWHERE))('and no others, in %s', (_language, { song, sermon, notices }) => {
+    expect(readsAsLyrics(words(song))).toBe(true)
+    expect(textIsLyrics(song.join('\n\n'))).toBe(true)
+    expect(readsAsLyrics(words(sermon))).toBe(false)
+    expect(textIsLyrics(sermon.join('\n\n'))).toBe(false)
+    expect(readsAsLyrics(words(notices))).toBe(false)
   })
 
   it('takes sections at their word: a verse and a chorus are a song’s, whatever is in them', () => {

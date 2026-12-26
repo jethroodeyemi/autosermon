@@ -5,6 +5,7 @@
  * When a theme is being edited the item fields collapse to the theme name,
  * because that is what Save writes.
  */
+import { tr } from '@shared/i18n'
 import React, { useState } from 'react'
 import type { Background, MediaAsset, Slide, SlideAction } from '@shared/types'
 import { PRESET_BACKGROUNDS } from '@shared/defaults'
@@ -45,10 +46,10 @@ export interface InspectorSlideProps {
 }
 
 const FIELDS: Array<{ key: keyof SlideMeta; label: string; ph: string }> = [
-  { key: 'name', label: 'Title', ph: 'Untitled' },
-  { key: 'artist', label: 'Artist', ph: 'Artist or worship team' },
-  { key: 'copyright', label: 'Copyright', ph: '©' },
-  { key: 'ccli', label: 'CCLI #', ph: '' }
+  { key: 'name', get label() { return tr('Title') }, get ph() { return tr('Untitled') } },
+  { key: 'artist', get label() { return tr('Artist') }, get ph() { return tr('Artist or worship team') } },
+  { key: 'copyright', get label() { return tr('Copyright') }, ph: '©' },
+  { key: 'ccli', get label() { return tr('CCLI #') }, ph: '' }
 ]
 
 const isHex = (v: string): boolean => /^#[0-9a-f]{3,8}$/i.test(v.trim())
@@ -68,8 +69,8 @@ const GradientField: React.FC<{ value: string; onChange: (css: string) => void }
     <Input
       mono
       value={draft ?? value}
-      title="CSS gradient"
-      aria-label="CSS gradient"
+      title={tr('CSS gradient')}
+      aria-label={tr('CSS gradient')}
       placeholder="linear-gradient(…)"
       onChange={(e) => {
         setDraft(e.target.value)
@@ -109,7 +110,7 @@ export const InspectorSlide: React.FC<InspectorSlideProps> = ({
   if (!slide) {
     return (
       <div className={s.emptyPanel}>
-        <span>No slides yet</span>
+        <span>{tr('No slides yet')}</span>
       </div>
     )
   }
@@ -164,11 +165,11 @@ export const InspectorSlide: React.FC<InspectorSlideProps> = ({
       ) : themeMode ? (
         <div className={s.section}>
           <label className={cx(s.fieldLabel, s.fieldLabelCaps)}>
-            Theme name
+            {tr('Theme name')}
             <Input
               size="md"
               value={meta.name}
-              placeholder="Untitled theme"
+              placeholder={tr('Untitled theme')}
               style={{ textTransform: 'none', letterSpacing: 0 }}
               onChange={(e) => onMeta({ name: e.target.value }, 'meta:name')}
             />
@@ -191,11 +192,11 @@ export const InspectorSlide: React.FC<InspectorSlideProps> = ({
 
       <div className={s.section}>
         <div className={cx(s.rowBetween, s.secLabel)}>
-          Background
+          {tr('Background')}
           <label
             className={s.check}
             style={{ textTransform: 'none', letterSpacing: 0 }}
-            title="Off leaves the slide transparent"
+            title={tr('Off leaves the slide transparent')}
           >
             <input
               type="checkbox"
@@ -208,16 +209,16 @@ export const InspectorSlide: React.FC<InspectorSlideProps> = ({
                 }
               }}
             />
-            Fill
+            {tr('Fill')}
           </label>
         </div>
 
         <div className={s.group}>
           {(
             [
-              ['solid', 'Solid'],
-              ['gradient', 'Gradient'],
-              ['media', 'Media']
+              ['solid', tr('Solid')],
+              ['gradient', tr('Gradient')],
+              ['media', tr('Media')]
             ] as const
           ).map(([value, label]) => (
             <button
@@ -236,7 +237,7 @@ export const InspectorSlide: React.FC<InspectorSlideProps> = ({
         {filled && kind === 'solid' && (
           <ColorField
             value={bg?.type === 'solid' ? bg.value : '#000000'}
-            title="Background color"
+            title={tr('Background color')}
             width={150}
             onChange={(hex) => onBackground({ type: 'solid', value: hex }, 'bg:color')}
           />
@@ -256,8 +257,8 @@ export const InspectorSlide: React.FC<InspectorSlideProps> = ({
               media={media}
               kind="media"
               value={bg?.assetId ?? null}
-              title="Background from the media library"
-              empty="No pictures or videos in the media library"
+              title={tr('Background from the media library')}
+              empty={tr('No pictures or videos in the media library')}
               onPick={pickAsset}
             />
             <button
@@ -266,7 +267,7 @@ export const InspectorSlide: React.FC<InspectorSlideProps> = ({
               style={{ alignSelf: 'flex-start', height: 28 }}
               onClick={() => onPickMedia('media')}
             >
-              Choose media…
+              {tr('Choose media…')}
             </button>
             <FitControls
               fit={bg?.fit ?? 'cover'}
@@ -281,7 +282,7 @@ export const InspectorSlide: React.FC<InspectorSlideProps> = ({
                     checked={bg?.autoplay !== false}
                     onChange={(e) => onBackground({ ...(bg as Background), autoplay: e.target.checked })}
                   />
-                  Autoplay video
+                  {tr('Autoplay video')}
                 </label>
                 <label className={s.check}>
                   <input
@@ -289,21 +290,21 @@ export const InspectorSlide: React.FC<InspectorSlideProps> = ({
                     checked={bg?.loop !== false}
                     onChange={(e) => onBackground({ ...(bg as Background), loop: e.target.checked })}
                   />
-                  Loop
+                  {tr('Loop')}
                 </label>
-                <label className={s.check} title="Audience screens only">
+                <label className={s.check} title={tr('Audience screens only')}>
                   <input
                     type="checkbox"
                     checked={bg?.muted === false}
                     onChange={(e) => onBackground({ ...(bg as Background), muted: !e.target.checked })}
                   />
-                  Play sound
+                  {tr('Play sound')}
                 </label>
               </>
             )}
             <div className={s.fieldLabel}>
               <div className={s.rowBetween}>
-                Dim
+                {tr('Dim')}
                 <span className={s.mono}>{Math.round((bg?.dim ?? 0) * 100)}%</span>
               </div>
               <input
@@ -311,7 +312,7 @@ export const InspectorSlide: React.FC<InspectorSlideProps> = ({
                 min={0}
                 max={100}
                 value={Math.round((bg?.dim ?? 0) * 100)}
-                aria-label="Background dim"
+                aria-label={tr('Background dim')}
                 onChange={(e) => onBackground({ ...(bg as Background), dim: Number(e.target.value) / 100 }, 'bg:dim')}
                 style={{ width: '100%' }}
               />
@@ -326,8 +327,8 @@ export const InspectorSlide: React.FC<InspectorSlideProps> = ({
               type="button"
               className={cx(s.presetSwatch, filled && bg?.value === preset && s.presetSwatchOn)}
               style={{ background: preset }}
-              title="Apply preset background"
-              aria-label="Apply preset background"
+              title={tr('Apply preset background')}
+              aria-label={tr('Apply preset background')}
               onClick={() => onBackground({ type: 'gradient', value: preset })}
             />
           ))}
@@ -335,9 +336,9 @@ export const InspectorSlide: React.FC<InspectorSlideProps> = ({
       </div>
 
       <div className={s.section}>
-        <div className={s.secLabel}>Highlight</div>
-        {!hasHighlights && <p className={s.note}>No highlighted phrases on this slide</p>}
-        <ColorField value={highlightColor} title="Highlight color" width={150} onChange={onHighlight} />
+        <div className={s.secLabel}>{tr('Highlight')}</div>
+        {!hasHighlights && <p className={s.note}>{tr('No highlighted phrases on this slide')}</p>}
+        <ColorField value={highlightColor} title={tr('Highlight color')} width={150} onChange={onHighlight} />
       </div>
 
       {onActions && <InspectorActions actions={slide.actions ?? []} onChange={onActions} />}

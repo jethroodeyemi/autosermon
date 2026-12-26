@@ -33,8 +33,10 @@
  *    a request waits for the settled line, a median of nought seconds later
  *    and 1.3 s on average, on an utterance where the room is already waiting.
  */
+import { tr } from '../../../../shared/i18n'
 import { normaliseForDetection, normaliseNumberWords, overlapScore } from '../detect'
 import { parseReferences } from '../../bible/parser'
+import { asNamed, onlyNamesVersion, spokenForms, versionNamedIn } from '../version-names'
 import type { Id, ProgramContent, Verse, VerseRef } from '../../../../shared/types'
 
 /** What is on the screens, and everything else a rule may resolve against. */
@@ -93,11 +95,15 @@ export interface Reading {
  * The window as the rules read it: spoken numbers as digits, lower case, and
  * only the punctuation a reference needs. A colon belongs to "4:7"; an
  * apostrophe to "ma'am"; everything else is a word boundary.
+ *
+ * The rules are in English, and so is what they look for in a service in any
+ * other language (asked.ts); the rest of the sentence keeps its own words, or
+ * "the next verse" would be all there was of a sentence about it.
  */
 const clean = (text: string): string =>
   normaliseNumberWords(text)
     .toLowerCase()
-    .replace(/[^\w\s:']/g, ' ')
+    .replace(/[^\p{L}\p{M}\p{N}_\s:']/gu, ' ')
     .replace(/\s+/g, ' ')
     .trim()
 
@@ -219,26 +225,6 @@ const refsOf = (text: string): VerseRef[] => {
 const sameRef = (a: VerseRef, b: VerseRef): boolean =>
   a.bookIndex === b.bookIndex && a.chapter === b.chapter && (a.verse ?? 0) === (b.verse ?? 0)
 
-/** The spoken forms of one translation: "kjv", "k j v", "king james". */
-export const spokenForms = (id: string, name: string): string[] => {
-  const lower = id.toLowerCase()
-  const forms = new Set<string>([lower, name.toLowerCase()])
-  forms.add(lower.split('').join(' '))
-  const said: Record<string, string> = { k: 'kay', j: 'jay', v: 'vee', w: 'double u' }
-  forms.add(
-    lower
-      .split('')
-      .map((c) => said[c] ?? c)
-      .join(' ')
-  )
-  const trimmed = name.toLowerCase().replace(/\s+(version|bible|translation|testament)$/i, '').trim()
-  if (trimmed) {
-    forms.add(trimmed)
-    forms.add(trimmed.replace(/'s\b/g, ''))
-  }
-  return [...forms].filter(Boolean)
-}
-
 /* --------------------------------------------------------- the rules */
 
 /** Whether a trigger begins in the words that have just arrived. */
@@ -287,7 +273,7 @@ const correction: Rule = ({ window, fresh, world }) => {
   )
   const ref = candidates[candidates.length - 1]
   if (!ref) return null
-  if (!world.chapterHas(ref)) return { intent: { do: 'notice', why: `that passage is not in ${world.defaultTranslation}` }, rule: 'correction', span: hit[0], heard: window }
+  if (!world.chapterHas(ref)) return { intent: { do: 'notice', why: tr('that passage is not in {id}', { id: world.defaultTranslation }) }, rule: 'correction', span: hit[0], heard: window }
   return { intent: { do: 'show-ref', ref }, rule: 'correction', span: hit[0], heard: window }
 }
 
@@ -326,7 +312,7 @@ const showRef: Rule = ({ window, fresh, clauses, world }) => {
   if (!isFresh(span, fresh) && !isFresh(refText, fresh)) return null
   const heard = asked ?? polite ?? window
   if (!world.chapterHas(ref)) {
-    return { intent: { do: 'notice', why: 'that passage is not in this bible' }, rule: 'show-ref', span, heard }
+    return { intent: { do: 'notice', why: tr('that passage is not in this bible') }, rule: 'show-ref', span, heard }
   }
   /*
    * Never re-show what is already up.
@@ -355,6 +341,9 @@ const escapeRe = (s: string): string => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
  * name that matches wins, so "the New King James" is not read as the KJV.
  */
 const translationNamed = (window: string, world: World): { id: string; name: string; said: string } | null => {
+  // In a service in another language, by that language's own words round the name.
+  const other = versionNamedIn(asNamed(window), 0, world.installed, world.defaultTranslation)
+  if (other !== undefined) return other && { ...other, name: world.installed.find((t) => t.id === other.id)?.name ?? other.id }
   let best: { id: string; name: string; said: string; length: number } | null = null
   for (const t of world.installed) {
     for (const form of spokenForms(t.id, t.name)) {
@@ -375,6 +364,7 @@ const translationNamed = (window: string, world: World): { id: string; name: str
  * says…" carry more, and stay rule G's to refuse unless the desk was asked.
  */
 const bareVersion = (clause: string, world: World): boolean => {
+  if (onlyNamesVersion(clause, world.installed)) return true
   const core = clause
     .replace(/^(?:(?:and|now|okay|ok|so|sorry|um|uh|er|please)\s+)+/, '')
     .replace(/(?:\s+(?:please|sir|ma'am|ma|quickly|now))+$/, '')
@@ -419,13 +409,13 @@ const translation: Rule = ({ window, fresh, clauses, world }) => {
   const named = translationNamed(window, world)
   if (named) {
     const span = named.said
-    if (!isFresh(span, fresh)) return null
+    if (!isFresh(span, fresh) && !isFresh(asNamed(span), asNamed(fresh))) return null
     if (named.id.toLowerCase() === world.defaultTranslation.toLowerCase() && !refsOf(window).length) return null
     // A reference in the same breath is rule A's, and the version is for that
     // reading only — the regression that once kept a version for a morning.
     if (refsOf(window).length) return null
     if (world.live?.kind !== 'scripture') {
-      return { intent: { do: 'notice', why: 'no verse is up' }, rule: 'translation', span, heard: asked }
+      return { intent: { do: 'notice', why: tr('no verse is up') }, rule: 'translation', span, heard: asked }
     }
     return { intent: { do: 'translation', id: named.id, sticky: true }, rule: 'translation', span, heard: asked }
   }
@@ -434,7 +424,7 @@ const translation: Rule = ({ window, fresh, clauses, world }) => {
     if (!hit) continue
     if (world.installed.some((t) => t.id.toLowerCase() === id.toLowerCase())) continue
     if (!isFresh(hit[0], fresh)) continue
-    return { intent: { do: 'notice', why: `${id} is not installed` }, rule: 'translation', span: hit[0], heard: asked }
+    return { intent: { do: 'notice', why: tr('{id} is not installed', { id }) }, rule: 'translation', span: hit[0], heard: asked }
   }
   return null
 }
@@ -452,7 +442,7 @@ const deck: Rule = ({ window, fresh, clauses, world }) => {
   const clause = clauses.find((c) => c.includes(hit[0])) ?? window
   if (PRAYER.test(clause) || REPORTED.test(clause)) return null
   if (world.live?.kind !== 'slide') {
-    return { intent: { do: 'notice', why: 'no deck is loaded' }, rule: 'deck', span: hit[0], heard: clause }
+    return { intent: { do: 'notice', why: tr('no deck is loaded') }, rule: 'deck', span: hit[0], heard: clause }
   }
   if (/\bfirst slide\b/.test(hit[0])) return { intent: { do: 'slide-goto', index: 0 }, rule: 'deck', span: hit[0], heard: clause }
   const back = /\bprevious|last\b/.test(hit[0]) || hit[0].startsWith('go back')
@@ -481,7 +471,7 @@ const restore: Rule = ({ window, fresh, clauses, world }) => {
   }
   const fresher = world.history.filter((h) => world.now - h.at < RESTORE_MS)
   if (!fresher.length) {
-    return { intent: { do: 'notice', why: 'nothing to put back' }, rule: 'restore', span: hit[0], heard: clause }
+    return { intent: { do: 'notice', why: tr('nothing to put back') }, rule: 'restore', span: hit[0], heard: clause }
   }
   return { intent: { do: 'restore' }, rule: 'restore', span: hit[0], heard: clause }
 }
@@ -504,7 +494,7 @@ const verseStep: Rule = ({ window, fresh, clauses, world }) => {
   if (!ends) return null
   if (PRAYER.test(clause) || REPORTED.test(clause)) return null
   if (world.live?.kind !== 'scripture') {
-    return { intent: { do: 'notice', why: 'no verse is up' }, rule: 'verse-step', span: hit[0], heard: clause }
+    return { intent: { do: 'notice', why: tr('no verse is up') }, rule: 'verse-step', span: hit[0], heard: clause }
   }
   const back = /previous|preceding|back|before/.test(hit[0])
   const verses = world.live.verses
@@ -578,7 +568,7 @@ const verseGoto: Rule = ({ window, fresh, clauses, world }) => {
     ASKS.some((ask) => ask.test(`${before} verse ${hit[1] ?? ''} ${after}`))
   if (!marked) return null
   if (world.live?.kind !== 'scripture') {
-    return { intent: { do: 'notice', why: 'no passage is up' }, rule: 'verse-goto', span: hit[0], heard: clause }
+    return { intent: { do: 'notice', why: tr('no passage is up') }, rule: 'verse-goto', span: hit[0], heard: clause }
   }
   const verse = hit[1] ? Number(hit[1]) : 1
   if (!Number.isFinite(verse) || verse < 1) return null
@@ -591,7 +581,7 @@ const verseGoto: Rule = ({ window, fresh, clauses, world }) => {
   const chapter = world.live.ref.chapter
   if (verse < span.first - 3 || (span.last !== null && verse > span.last + 6)) {
     return {
-      intent: { do: 'notice', why: `verse ${verse} is outside the passage that is up` },
+      intent: { do: 'notice', why: tr('verse {number} is outside the passage that is up', { number: verse }) },
       rule: 'verse-goto',
       span: hit[0],
       heard: clause
@@ -599,7 +589,7 @@ const verseGoto: Rule = ({ window, fresh, clauses, world }) => {
   }
   if (!world.chapterHas({ ...world.live.ref, verse, endVerse: undefined })) {
     return {
-      intent: { do: 'notice', why: `${world.live.ref.book} ${chapter} has no verse ${verse}` },
+      intent: { do: 'notice', why: tr('{book} {chapter} has no verse {number}', { book: world.live.verses[0]?.localBook ?? world.live.ref.book, chapter, number: verse }) },
       rule: 'verse-goto',
       span: hit[0],
       heard: clause
@@ -659,7 +649,7 @@ const versePosition: Rule = ({ window, fresh, clauses, world }) => {
     ASKS.some((ask) => ask.test(clause))
   if (!asked) return null
   if (world.live?.kind !== 'scripture') {
-    return { intent: { do: 'notice', why: 'no passage is up' }, rule: 'verse-position', span: hit[0], heard: clause }
+    return { intent: { do: 'notice', why: tr('no passage is up') }, rule: 'verse-position', span: hit[0], heard: clause }
   }
   const first = /first/.test(hit[0])
   const verse = first ? 1 : lastVerseOf(world, world.live.ref)
@@ -720,7 +710,7 @@ const hold: Rule = ({ window, fresh, clauses, world }) => {
   const clause = clauses.find((c) => c.includes(hit[0])) ?? window
   if (PRAYER.test(clause) || REPORTED.test(clause)) return null
   if (!world.liveIsOurs || !world.live) {
-    return { intent: { do: 'notice', why: 'nothing to hold' }, rule: 'hold', span: hit[0], heard: clause }
+    return { intent: { do: 'notice', why: tr('nothing to hold') }, rule: 'hold', span: hit[0], heard: clause }
   }
   return { intent: { do: 'hold' }, rule: 'hold', span: hit[0], heard: clause }
 }
@@ -796,9 +786,10 @@ const SONG_VERBS =
  */
 export const songTitle = (clause: string): string => {
   const rest = clause.replace(MUSICIANS, ' ')
-  let last: RegExpExecArray | null = null
+  // As asked.ts puts it, with the song's name after it in its own language, whose words are nobody's verbs here.
+  let last: RegExpExecArray | null = /\bcan you sing the song\b/.exec(rest)
   SONG_VERBS.lastIndex = 0
-  for (let m = SONG_VERBS.exec(rest); m; m = SONG_VERBS.exec(rest)) last = m
+  if (!last) for (let m = SONG_VERBS.exec(rest); m; m = SONG_VERBS.exec(rest)) last = m
   const after = last ? rest.slice(last.index + last[0].length) : ''
   return after
     .replace(/^(?:\s*\b(?:us|me|for us|the song|a song|that song|the hymn|song|hymn|please|again|now)\b)+/, '')

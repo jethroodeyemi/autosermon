@@ -14,6 +14,7 @@
  * clock, the current slide), have nothing to be on the other side, so they
  * stay with their own kind of editor.
  */
+import { tr } from '@shared/i18n'
 import type { Layer, SlideCanvas, StageObject } from '@shared/types'
 import { CANVAS, makeId, textSlide } from '@shared/defaults'
 import { newStageObject } from '@shared/stage'
@@ -58,7 +59,7 @@ const layerFromObject = (o: StageObject): Layer | null => {
   return {
     ...base,
     id: makeId(),
-    name: 'Text',
+    name: tr('Text'),
     rect: { ...o.rect },
     rotation: o.rotation ?? 0,
     opacity: o.opacity ?? 1,

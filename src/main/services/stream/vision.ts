@@ -7,6 +7,7 @@
  * into the same signals the offline detector sends, so the rules do not
  * change with where the seeing is done.
  */
+import { tr } from '../../../shared/i18n'
 import { createHash } from 'node:crypto'
 import fs from 'node:fs/promises'
 import path from 'node:path'
@@ -98,9 +99,9 @@ export const visionModel = (modelsDir: string, fetchImpl: typeof fetch = fetch):
       // Not downloaded yet.
     }
     const res = await fetchImpl(MODEL.url)
-    if (!res.ok) throw new Error('Could not set up offline vision. Check the internet connection.')
+    if (!res.ok) throw new Error(tr('Could not set up offline vision. Check the internet connection.'))
     const bytes = Buffer.from(await res.arrayBuffer())
-    if (sha256(bytes) !== MODEL.sha256) throw new Error('Could not set up offline vision. Try again.')
+    if (sha256(bytes) !== MODEL.sha256) throw new Error(tr('Could not set up offline vision. Try again.'))
     await fs.mkdir(path.dirname(file), { recursive: true })
     await fs.writeFile(`${file}.part`, bytes)
     await renameWhenFree(`${file}.part`, file, INSTALL_MS)

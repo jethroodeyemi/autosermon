@@ -13,28 +13,32 @@
  * numbers. What remains says where the app failed and how, not on what.
  */
 
+import { tr } from './i18n'
+
 /** What one report carries besides its errors, in words an operator reads. */
 export const ERROR_REPORT_FIELDS = {
-  installId: 'random ID',
-  version: 'version',
-  platform: 'operating system',
-  arch: 'processor',
-  source: 'install source'
+  get installId() { return tr('random ID') },
+  get version() { return tr('version') },
+  get platform() { return tr('operating system') },
+  get arch() { return tr('processor') },
+  get source() { return tr('install source') }
 } as const
 
 /** What each error in a report carries. */
 export const ERROR_FIELDS = {
-  where: 'where in the app',
-  message: 'error message',
-  stack: 'code location',
-  count: 'how often',
-  firstAt: 'first seen',
-  lastAt: 'last seen'
+  get where() { return tr('where in the app') },
+  get message() { return tr('error message') },
+  get stack() { return tr('code location') },
+  get count() { return tr('how often') },
+  get firstAt() { return tr('first seen') },
+  get lastAt() { return tr('last seen') }
 } as const
 
 /** "After an error: error message, where in the app, ..." for the Account page. */
 export const errorReportDescription = (): string =>
-  `After an error: ${[ERROR_FIELDS.message, ERROR_FIELDS.where, ERROR_REPORT_FIELDS.version, ERROR_REPORT_FIELDS.platform].join(', ')}`
+  tr('After an error: {fields}', {
+    fields: [ERROR_FIELDS.message, ERROR_FIELDS.where, ERROR_REPORT_FIELDS.version, ERROR_REPORT_FIELDS.platform].join(', ')
+  })
 
 /** The part of the app an error came from. */
 export type ErrorWhere = 'main' | 'operator' | 'output' | 'stream' | 'engine' | 'crash'

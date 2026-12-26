@@ -17,7 +17,7 @@ import type { AiCompletionResponse, AiModelInfo } from '@shared/types'
 import { fromOpenAi, openaiBody, type WireChatResponse } from './openai'
 import {
   AiError,
-  CLOUD_NOT_CONNECTED,
+  cloudNotConnected,
   DEFAULT_BASE_URLS,
   asArray,
   asNumber,
@@ -39,7 +39,7 @@ export const cloudProvider: Provider = {
   name: 'AutoSermon Cloud',
 
   listModels: async (key, baseUrl): Promise<AiModelInfo[]> => {
-    if (!key) throw new AiError('cloud', CLOUD_NOT_CONNECTED)
+    if (!key) throw new AiError('cloud', cloudNotConnected())
     const res = await httpJson<{ data?: unknown }>({
       provider: 'cloud',
       url: `${base(baseUrl)}/ai/models`,
@@ -57,7 +57,7 @@ export const cloudProvider: Provider = {
   },
 
   complete: async (req, key, baseUrl, signal): Promise<AiCompletionResponse> => {
-    if (!key) throw new AiError('cloud', CLOUD_NOT_CONNECTED)
+    if (!key) throw new AiError('cloud', cloudNotConnected())
     const res = await httpJson<WireChatResponse & CloudBill>({
       provider: 'cloud',
       url: `${base(baseUrl)}/ai/chat`,

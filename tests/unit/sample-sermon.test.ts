@@ -7,7 +7,7 @@
  * the sample would demonstrate nothing.
  */
 import { describe, expect, it } from 'vitest'
-import { SAMPLE_SERMON, sampleSermonSlides } from '../../src/shared/defaults'
+import { sampleSermonName, sampleSermonSlides } from '../../src/shared/defaults'
 import type { ServiceItem } from '../../src/shared/types'
 import { DeckFollower } from '../../src/main/services/director/deck'
 import { findBook } from '../../src/main/services/bible/books'
@@ -15,7 +15,7 @@ import { findBook } from '../../src/main/services/bible/books'
 const sermon = (): ServiceItem => ({
   id: 'sample-sermon',
   kind: 'presentation',
-  name: SAMPLE_SERMON,
+  name: sampleSermonName(),
   color: '#8b9cf5',
   slides: sampleSermonSlides(),
   tags: [],

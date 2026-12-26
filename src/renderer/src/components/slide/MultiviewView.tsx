@@ -10,6 +10,7 @@
  * in a tile is what is on that wall. It is not a screenshot or an
  * approximation: it is the same component, painted small.
  */
+import { tr } from '@shared/i18n'
 import React from 'react'
 import type { Output, ProgramState, StageLayout, Theme } from '@shared/types'
 import { isAudienceOutput, isLiveOutput, isStageOutput, stageLayoutFor } from '@shared/stage'
@@ -104,7 +105,7 @@ export const MultiviewView: React.FC<MultiviewProps> = ({
           padding: 16
         }}
       >
-        No other outputs. Add one in Settings → Outputs.
+        {tr('No other outputs. Add one in Settings → Outputs.')}
       </div>
     )
   }
@@ -184,8 +185,7 @@ export const MultiviewView: React.FC<MultiviewProps> = ({
               textOverflow: 'ellipsis'
             }}
           >
-            {output.name}
-            {output.enabled ? '' : ' · off'}
+            {output.enabled ? output.name : tr('{name} · off', { name: output.name })}
           </span>
         </div>
       ))}

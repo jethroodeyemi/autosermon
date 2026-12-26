@@ -10,15 +10,21 @@
  * on another screen. The panel itself is shared with the Bible screen, hence no
  * required props.
  */
+import { tr } from '@shared/i18n'
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import type { TranscriptLine } from '@shared/types'
+import { sermonLanguage } from '@shared/languages'
+import { textLanguage } from '@shared/typesetting'
 import { PRESET_BACKGROUNDS, gradientBg, textSlide } from '@shared/defaults'
+import { folded } from '@shared/words'
 import { useStore } from '@/store'
 import { ms } from '@/lib/format'
 import { Button, InputGroup, SearchIcon, Spinner, cx, useMenu, useToast, type MenuItemSpec } from '@/components/ui'
+import { SermonLanguageSelect } from '@/components/SermonLanguage'
 import { HeardRail } from './HeardRail'
 import s from './service.module.css'
 import { keyLabel } from '@/lib/chord'
+import { useHotkeyLabel } from '@/hooks/useHotkeyLabel'
 import { useModelSetup } from '@/hooks/useModelSetup'
 import { useStableCallback } from '@/lib/useStableCallback'
 import { makeHighlighter, type Highlighter, type Mark, type MarkGroup } from './transcriptMarks'
@@ -254,11 +260,11 @@ const startAudioCapture = (microphoneId: string, noiseReduction: boolean): void 
     .catch((err: unknown) => {
       const name = err instanceof Error ? err.name : ''
       if (name === 'NotAllowedError' || name === 'SecurityError') {
-        publish({ error: 'Microphone access was denied.', denied: true })
+        publish({ error: tr('Microphone access was denied.'), denied: true })
       } else if (name === 'NotFoundError' || name === 'OverconstrainedError') {
-        publish({ error: 'Microphone unavailable.', denied: false })
+        publish({ error: tr('Microphone unavailable.'), denied: false })
       } else {
-        publish({ error: `Could not open the microphone. ${err instanceof Error ? err.message : ''}`.trim(), denied: false })
+        publish({ error: tr('Could not open the microphone. {reason}', { reason: err instanceof Error ? err.message : '' }).trim(), denied: false })
       }
     })
 }
@@ -281,7 +287,7 @@ const syncCapture = (cur: CaptureInputs, force = false): void => {
 const captureInputs = (st: ReturnType<typeof useStore.getState>): CaptureInputs => ({
   state: st.transcription.state,
   mode: st.transcription.mode,
-  language: st.settings?.transcription.language ?? 'en',
+  language: st.settings ? sermonLanguage(st.settings) : 'en',
   microphoneId: st.settings?.transcription.microphoneId ?? 'default',
   noiseReduction: st.settings?.transcription.noiseReduction ?? false
 })
@@ -319,12 +325,12 @@ function useTranscriptionCapture(): CaptureState {
           syncCapture(captureInputs(useStore.getState()), true)
         } else {
           publish({
-            error: 'Microphone access was denied. Allow it in system privacy settings.',
+            error: tr('Microphone access was denied. Allow it in system privacy settings.'),
             denied: true
           })
         }
       })
-      .catch(() => publish({ error: 'Could not ask the system for microphone access.', denied: false }))
+      .catch(() => publish({ error: tr('Could not ask the system for microphone access.'), denied: false }))
   }, [])
 
   return { error: current.error, denied: current.denied, requestAccess }
@@ -408,13 +414,13 @@ const TranscriptRow = React.memo(function TranscriptRow({ line, highlight, showA
   return (
     <div className={cx(s.line, !line.final && s.lineInterim)} onContextMenu={(e) => onMenu(e, line)}>
       <span className={s.lineTime}>{ms(line.t)}</span>
-      <p className={s.lineText}>{renderMarked(line.text, highlight(line.text))}</p>
+      <p className={s.lineText} lang={textLanguage(line.text)}>{renderMarked(line.text, highlight(line.text))}</p>
       {showAdd && (
         <button
           type="button"
           className={s.lineAdd}
-          title="Add as slide"
-          aria-label={`Add "${line.text.slice(0, 40)}" as a slide`}
+          title={tr('Add as slide')}
+          aria-label={tr('Add "{text}" as a slide', { text: line.text.slice(0, 40) })}
           onClick={() => onAdd(line.text)}
         >
           +
@@ -462,8 +468,8 @@ const TranscriptLines = React.memo(function TranscriptLines({
   const bodyRef = useRef<HTMLDivElement>(null)
   const q = query.trim()
   const lines = useMemo(() => {
-    const needle = q.toLowerCase()
-    return needle ? transcript.filter((l) => l.text.toLowerCase().includes(needle)) : transcript
+    const needle = folded(q)
+    return needle ? transcript.filter((l) => folded(l.text).includes(needle)) : transcript
   }, [transcript, q])
 
   // Lines revealed above the newest TAIL; a new session starts from none.
@@ -528,9 +534,9 @@ const TranscriptLines = React.memo(function TranscriptLines({
     <div className={s.trBody} ref={bodyRef}>
       {!showTranscript ? (
         <div className={s.trEmpty}>
-          <p className={s.trEmptyText}>Transcript hidden</p>
+          <p className={s.trEmptyText}>{tr('Transcript hidden')}</p>
           <Button size="xs" onClick={() => onShowTranscript(true)}>
-            Show transcript
+            {tr('Show transcript')}
           </Button>
         </div>
       ) : shown.length > 0 ? (
@@ -538,7 +544,7 @@ const TranscriptLines = React.memo(function TranscriptLines({
           {from > 0 && (
             <div style={{ display: 'flex', justifyContent: 'center' }}>
               <Button size="xs" variant="subtle" onClick={() => setEarlier((n) => n + TAIL)}>
-                Show earlier lines
+                {tr('Show earlier lines')}
               </Button>
             </div>
           )}
@@ -555,9 +561,9 @@ const TranscriptLines = React.memo(function TranscriptLines({
         </div>
       ) : transcript.length > 0 ? (
         <div className={s.trEmpty}>
-          <p className={s.trEmptyText}>No lines match “{q}”</p>
+          <p className={s.trEmptyText}>{tr('No lines match “{text}”', { text: q })}</p>
           <Button size="xs" onClick={() => setQuery('')}>
-            Clear search
+            {tr('Clear search')}
           </Button>
         </div>
       ) : (
@@ -565,7 +571,8 @@ const TranscriptLines = React.memo(function TranscriptLines({
           <div className={s.micIcon} aria-hidden>
             <div className={s.micIconInner} />
           </div>
-          <p className={s.trEmptyText}>{listening ? 'Listening…' : 'Press Start to transcribe'}</p>
+          <p className={s.trEmptyText}>{listening ? tr('Listening…') : tr('Press Start to transcribe')}</p>
+          <SermonLanguageSelect />
         </div>
       )}
     </div>
@@ -607,11 +614,11 @@ const ModelSetupBanner: React.FC = () => {
       {setup.state === 'downloading' ? (
         <>
           <p className={s.bannerText}>
-            {setup.startsAfter ? 'Starting transcription' : 'Setting up transcription'} · {setup.percent}%
+            {setup.startsAfter ? tr('Starting transcription') : tr('Setting up transcription')} · {setup.percent}%
           </p>
           <div
             role="progressbar"
-            aria-label="Transcription setup"
+            aria-label={tr('Transcription setup')}
             aria-valuenow={setup.percent}
             aria-valuemin={0}
             aria-valuemax={100}
@@ -625,10 +632,10 @@ const ModelSetupBanner: React.FC = () => {
           <p className={s.bannerText}>{setup.message}</p>
           <div className={s.bannerRow}>
             <Button size="xs" onClick={retry}>
-              {setup.state === 'failed' ? 'Retry' : 'Check again'}
+              {setup.state === 'failed' ? tr('Retry') : tr('Check again')}
             </Button>
             <Button size="xs" variant="subtle" onClick={() => setSettingsPage('transcription')}>
-              Transcription settings
+              {tr('Transcription settings')}
             </Button>
           </div>
         </>
@@ -647,7 +654,7 @@ export interface TranscriptPanelProps {
 }
 
 const TranscriptPanelView: React.FC<TranscriptPanelProps> = ({
-  label = 'Live transcription',
+  label = tr('Live transcription'),
   showAddToSlide = true
 }) => {
   /*
@@ -663,6 +670,7 @@ const TranscriptPanelView: React.FC<TranscriptPanelProps> = ({
   const autoScroll = useStore((st) => st.autoScroll)
   const setAutoScroll = useStore((st) => st.setAutoScroll)
   const toggleTranscription = useStore((st) => st.toggleTranscription)
+  const toggleKey = useHotkeyLabel('toggleTranscription')
   const autoRunning = useStore((st) => st.director?.enabled === true)
   const newTranscriptSession = useStore((st) => st.newTranscriptSession)
   const noiseReduction = useStore((st) => st.settings?.transcription.noiseReduction ?? false)
@@ -705,22 +713,22 @@ const TranscriptPanelView: React.FC<TranscriptPanelProps> = ({
     const slide = textSlide(text, {
       background: gradientBg(PRESET_BACKGROUNDS[slides % PRESET_BACKGROUNDS.length])
     })
-    setOverlay({ addSlideTo: { slides: [slide], label: 'Transcript notes' } })
+    setOverlay({ addSlideTo: { slides: [slide], label: tr('Transcript notes') } })
   })
 
   const lineMenu = useCallback(
     (line: TranscriptLine): MenuItemSpec[] => [
-      ...(showAddToSlide ? [{ label: 'Add as slide', onSelect: () => addAsSlide(line.text) } as MenuItemSpec] : []),
+      ...(showAddToSlide ? [{ label: tr('Add as slide'), onSelect: () => addAsSlide(line.text) } as MenuItemSpec] : []),
       {
-        label: 'Copy text',
+        label: tr('Copy text'),
         right: keyLabel('Mod+C'),
         onSelect: () => {
           void window.autosermon['system:clipboardWrite'](line.text)
-          push('info', 'Line copied.')
+          push('info', tr('Line copied.'))
         }
       },
       {
-        label: 'Search Bible for this',
+        label: tr('Search Bible for this'),
         onSelect: () => {
           setScreen('verses')
           setVerseTab('chat')
@@ -734,23 +742,23 @@ const TranscriptPanelView: React.FC<TranscriptPanelProps> = ({
   const optionItems = useCallback(
     (): MenuItemSpec[] => [
       {
-        label: 'Noise reduction',
+        label: tr('Noise reduction'),
         checked: noiseReduction,
         onSelect: () => void patchSettings({ transcription: { noiseReduction: !noiseReduction } })
       },
-      { label: 'Display options', header: true },
-      { label: 'Transcript', checked: showTranscript, onSelect: () => setShowTranscript(!showTranscript) },
+      { label: tr('Display options'), header: true },
+      { label: tr('Transcript'), checked: showTranscript, onSelect: () => setShowTranscript(!showTranscript) },
       {
-        label: 'Highlight detected verses',
+        label: tr('Highlight detected verses'),
         checked: highlightVerses,
         onSelect: () => setHighlightVerses(!highlightVerses)
       },
-      { label: 'Highlight AI notes', checked: highlightNotes, onSelect: () => setHighlightNotes(!highlightNotes) },
+      { label: tr('Highlight AI notes'), checked: highlightNotes, onSelect: () => setHighlightNotes(!highlightNotes) },
       { sep: true },
-      { label: '+ New session', onSelect: () => void newTranscriptSession() },
-      { label: 'Transcript history', onSelect: () => setOverlay({ transcriptHistoryOpen: true }) },
-      { label: 'Transcription settings', onSelect: () => setSettingsPage('transcription') },
-      { label: 'Bible & AI settings', onSelect: () => setSettingsPage('bible') }
+      { label: tr('+ New session'), onSelect: () => void newTranscriptSession() },
+      { label: tr('Transcript history'), onSelect: () => setOverlay({ transcriptHistoryOpen: true }) },
+      { label: tr('Transcription settings'), onSelect: () => setSettingsPage('transcription') },
+      { label: tr('Bible & AI settings'), onSelect: () => setSettingsPage('bible') }
     ],
     [
       highlightNotes,
@@ -771,21 +779,21 @@ const TranscriptPanelView: React.FC<TranscriptPanelProps> = ({
   const onLineMenu = useStableCallback((e: React.MouseEvent, line: TranscriptLine) => openAt(e, lineMenu(line)))
 
   const startStopLabel = waiting
-    ? 'Cancel'
+    ? tr('Cancel')
     : busy
       ? state === 'starting'
-        ? 'Starting'
-        : 'Stopping'
+        ? tr('Starting')
+        : tr('Stopping')
       : listening
-        ? 'Stop'
-        : 'Start'
+        ? tr('Stop')
+        : tr('Start')
 
   return (
     <div className={s.transcript} data-tour="transcript">
       <div className={s.trHeader}>
         <span className={cx('label', s.trLabel)} title={label}>
           <span className={s.trLabelFull}>{label}</span>
-          <span className={s.trLabelShort}>Transcript</span>
+          <span className={s.trLabelShort}>{tr('Transcript')}</span>
         </span>
         <TranscriptClock />
         <button
@@ -798,10 +806,12 @@ const TranscriptPanelView: React.FC<TranscriptPanelProps> = ({
            */
           title={
             autoRunning
-              ? 'Controlled by Auto'
+              ? tr('Controlled by Auto')
               : waiting
-                ? 'Cancel starting transcription'
-                : 'Start / stop transcription (Shift+T)'
+                ? tr('Cancel starting transcription')
+                : toggleKey
+                  ? tr('Start / stop transcription ({key})', { key: toggleKey })
+                  : tr('Start / stop transcription')
           }
           disabled={busy || autoRunning}
           onClick={() => void toggleTranscription()}
@@ -813,8 +823,8 @@ const TranscriptPanelView: React.FC<TranscriptPanelProps> = ({
           type="button"
           className={s.smallBtn}
           style={{ width: 26, height: 26, fontSize: 13, borderRadius: 'var(--r)' }}
-          title="Transcription options"
-          aria-label="Transcription options"
+          title={tr('Transcription options')}
+          aria-label={tr('Transcription options')}
           onClick={(e) => openUnder(e, optionItems(), 262)}
         >
           ···
@@ -825,13 +835,13 @@ const TranscriptPanelView: React.FC<TranscriptPanelProps> = ({
 
       {state === 'error' && (
         <div className={cx(s.banner, s.bannerDanger)} role="alert">
-          <p className={s.bannerText}>{message ?? 'Transcription stopped unexpectedly.'}</p>
+          <p className={s.bannerText}>{message ?? tr('Transcription stopped unexpectedly.')}</p>
           <div className={s.bannerRow}>
             <Button size="xs" onClick={() => void toggleTranscription()}>
-              Try again
+              {tr('Try again')}
             </Button>
             <Button size="xs" variant="subtle" onClick={() => setSettingsPage('transcription')}>
-              Transcription settings
+              {tr('Transcription settings')}
             </Button>
           </div>
         </div>
@@ -843,13 +853,13 @@ const TranscriptPanelView: React.FC<TranscriptPanelProps> = ({
           <div className={s.bannerRow}>
             {capture.denied && (
               <Button size="xs" variant="primary" onClick={capture.requestAccess}>
-                Request access
+                {tr('Request access')}
               </Button>
             )}
             {/* Unplugged, taken or gone: the fix is the choice of microphone. */}
             {!capture.denied && (
               <Button size="xs" variant="subtle" onClick={() => setSettingsPage('transcription')}>
-                Choose microphone
+                {tr('Choose microphone')}
               </Button>
             )}
           </div>
@@ -861,25 +871,25 @@ const TranscriptPanelView: React.FC<TranscriptPanelProps> = ({
           <SearchIcon size={12} color="var(--fg-subtle)" />
           <input
             value={query}
-            placeholder="Search transcript"
-            aria-label="Search transcript"
+            placeholder={tr('Search transcript')}
+            aria-label={tr('Search transcript')}
             onChange={(e) => setQuery(e.target.value)}
           />
           {query && (
             <button
               type="button"
               className={s.iconX}
-              title="Clear search"
-              aria-label="Clear transcript search"
+              title={tr('Clear search')}
+              aria-label={tr('Clear transcript search')}
               onClick={() => setQuery('')}
             >
               ×
             </button>
           )}
         </InputGroup>
-        <label className={s.checkLabel} title="Auto-scroll">
+        <label className={s.checkLabel} title={tr('Auto-scroll')}>
           <input type="checkbox" checked={autoScroll} onChange={(e) => setAutoScroll(e.target.checked)} />
-          <span className={s.checkLabelText}>Auto-scroll</span>
+          <span className={s.checkLabelText}>{tr('Auto-scroll')}</span>
         </label>
       </div>
 

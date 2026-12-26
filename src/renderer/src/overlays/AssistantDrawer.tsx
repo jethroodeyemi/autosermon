@@ -9,7 +9,10 @@
  * deleted or put on the screens unasked (a Confirm/Cancel card), takes files
  * (the paperclip, or dropped onto the drawer), and can be stopped.
  */
+import { tr } from '@shared/i18n'
+import { inSeconds } from '@shared/units'
 import React, { useEffect, useRef, useState } from 'react'
+import { APP_STORE } from '@/lib/appStore'
 import { useAiEntitlement } from '@/hooks/useEntitlement'
 import { effectiveAiProvider } from '@/hooks/useAiProvider'
 import { useStore, type AssistantMessage } from '@/store'
@@ -25,7 +28,7 @@ const MIN_WIDTH = 320
 const MAX_WIDTH = 720
 const DEFAULT_WIDTH = 380
 
-const CHIPS = ['Make a prop with our logo', 'Create a schedule for Sunday', 'Start a 5-minute countdown']
+const chips = () => [tr('Make a prop with our logo'), tr('Create a schedule for Sunday'), tr('Start a 5-minute countdown')]
 
 /** What the paperclip offers: media, presentations and documents. */
 const ACCEPT = [
@@ -39,16 +42,25 @@ const ACCEPT = [
 
 const clamp = (n: number, lo: number, hi: number): number => Math.min(hi, Math.max(lo, n))
 
+const KIND_NAME: Record<AssistantAttachment['kind'], string> = {
+  get image() { return tr('image') },
+  get video() { return tr('video') },
+  get audio() { return tr('audio') },
+  get document() { return tr('document') },
+  get presentation() { return tr('presentation') },
+  get other() { return tr('other') }
+}
+
 const kindLabel = (a: AssistantAttachment): string =>
-  a.kind === 'image' && a.width ? `${a.width}×${a.height}` : a.kind === 'video' && a.duration ? `${Math.round(a.duration)} s` : a.kind
+  a.kind === 'image' && a.width ? `${a.width}×${a.height}` : a.kind === 'video' && a.duration ? inSeconds(Math.round(a.duration)) : KIND_NAME[a.kind]
 
 const AttachmentChip: React.FC<{ a: AssistantAttachment; onRemove?: () => void }> = ({ a, onRemove }) => (
   <span className={cx(s.attachment, a.error && s.attachmentError)} title={a.error ?? a.name}>
     {a.thumb ? <img className={s.attachmentThumb} src={a.thumb} alt="" /> : null}
     <span className={s.attachmentName}>{a.name}</span>
-    <span className={s.attachmentKind}>{a.error ? 'Not attached' : kindLabel(a)}</span>
+    <span className={s.attachmentKind}>{a.error ? tr('Not attached') : kindLabel(a)}</span>
     {onRemove ? (
-      <button type="button" className={s.attachmentRemove} aria-label={`Remove ${a.name}`} onClick={onRemove}>
+      <button type="button" className={s.attachmentRemove} aria-label={tr('Remove {name}', { name: a.name })} onClick={onRemove}>
         ×
       </button>
     ) : null}
@@ -63,21 +75,21 @@ const ConfirmCard: React.FC<{ m: AssistantMessage; disabled: boolean; onAnswer: 
   if (!card) return null
   const danger = card.items.some((i) => i.risk === 'destructive')
   return (
-    <div className={s.confirm} role="group" aria-label="Confirm">
+    <div className={s.confirm} role="group" aria-label={tr('Confirm')}>
       <ul className={s.confirmList}>
         {card.items.map((item, i) => (
           <li key={`${item.action}-${i}`}>{item.summary}</li>
         ))}
       </ul>
       {card.answer ? (
-        <span className={s.confirmAnswer}>{card.answer === 'yes' ? 'Confirmed' : 'Canceled'}</span>
+        <span className={s.confirmAnswer}>{card.answer === 'yes' ? tr('Confirmed') : tr('Canceled')}</span>
       ) : (
         <span className={s.confirmButtons}>
           <Button size="sm" variant={danger ? 'danger' : 'primary'} disabled={disabled} onClick={() => onAnswer(true)}>
-            Confirm
+            {tr('Confirm')}
           </Button>
           <Button size="sm" disabled={disabled} onClick={() => onAnswer(false)}>
-            Cancel
+            {tr('Cancel')}
           </Button>
         </span>
       )}
@@ -110,10 +122,10 @@ const MessageRow = React.memo(function MessageRow({
           {m.pending && !m.text ? (
             <span className={s.pending}>
               <Spinner />
-              {progress ?? 'Thinking…'}
+              {progress ?? tr('Thinking…')}
             </span>
           ) : (
-            m.text || 'No reply'
+            m.text || tr('No reply')
           )}
         </div>
       )}
@@ -125,7 +137,7 @@ const MessageRow = React.memo(function MessageRow({
         </div>
       )}
       {m.log && m.log.length > 0 && (
-        <ul className={s.log} aria-label="What the assistant did">
+        <ul className={s.log} aria-label={tr('What the assistant did')}>
           {m.log.map((entry, i) => (
             <li key={`${entry.action}-${i}`} className={cx(s.logEntry, !entry.ok && s.logFailed)}>
               <span className={s.logText}>{entry.summary}</span>
@@ -141,7 +153,7 @@ const MessageRow = React.memo(function MessageRow({
       {m.pending && m.text && (
         <span className={s.step}>
           <Spinner />
-          {progress ?? 'Working…'}
+          {progress ?? tr('Working…')}
         </span>
       )}
       <ConfirmCard m={m} disabled={busy} onAnswer={(yes) => void onAnswer(m.id, yes)} />
@@ -316,13 +328,13 @@ export const AssistantDrawer: React.FC = () => {
   const attachFiles = async (files: FileList | File[]): Promise<void> => {
     const list = Array.from(files)
     const paths = list.map((f) => window.autosermon.pathForFile(f)).filter(Boolean)
-    if (paths.length < list.length) toast.push('warn', 'Only files saved on this computer can be attached.')
+    if (paths.length < list.length) toast.push('warn', tr('Only files saved on this computer can be attached.'))
     if (!paths.length) return
     setAttaching(true)
     try {
       await attachToAssistant(paths)
     } catch (err) {
-      toast.push('error', `Could not attach that. ${err instanceof Error ? err.message : ''}`.trim())
+      toast.push('error', tr('Could not attach that. {reason}', { reason: err instanceof Error ? err.message : '' }).trim())
     } finally {
       setAttaching(false)
     }
@@ -331,7 +343,7 @@ export const AssistantDrawer: React.FC = () => {
   const transcript = (): string =>
     messages
       .map((m) => {
-        const lines = [`${m.role === 'user' ? 'You' : 'Assistant'}: ${m.text}`]
+        const lines = [`${m.role === 'user' ? tr('You') : tr('Assistant')}: ${m.text}`]
         for (const entry of m.log ?? []) lines.push(`  - ${entry.summary}`)
         return lines.join('\n')
       })
@@ -340,9 +352,9 @@ export const AssistantDrawer: React.FC = () => {
   const copyTranscript = async (): Promise<void> => {
     try {
       await window.autosermon['system:clipboardWrite'](transcript())
-      toast.push('success', 'Transcript copied')
+      toast.push('success', tr('Transcript copied'))
     } catch (err) {
-      toast.push('error', `Could not copy the transcript. ${err instanceof Error ? err.message : ''}`.trim())
+      toast.push('error', tr('Could not copy the transcript. {reason}', { reason: err instanceof Error ? err.message : '' }).trim())
     }
   }
 
@@ -352,10 +364,10 @@ export const AssistantDrawer: React.FC = () => {
   }
 
   const overflowItems: MenuItemSpec[] = [
-    { label: 'Copy transcript', disabled: messages.length === 0, onSelect: () => void copyTranscript() },
-    { label: 'New conversation', disabled: messages.length === 0 || busy, onSelect: clearAssistant },
+    { label: tr('Copy transcript'), disabled: messages.length === 0, onSelect: () => void copyTranscript() },
+    { label: tr('New conversation'), disabled: messages.length === 0 || busy, onSelect: clearAssistant },
     { sep: true },
-    { label: 'AI providers…', onSelect: openAiSettings }
+    { label: tr('AI providers…'), onSelect: openAiSettings }
   ]
 
   const configured = effectiveAiProvider(providers, defaultProvider) !== null
@@ -372,7 +384,7 @@ export const AssistantDrawer: React.FC = () => {
       ref={drawerRef}
       className={cx(s.drawer, dragging && s.dragging)}
       style={{ width }}
-      aria-label="Assistant"
+      aria-label={tr('Assistant')}
       data-screen-label="Assistant"
       onDragEnter={(e) => {
         if (!Array.from(e.dataTransfer.types).includes('Files') || blocked) return
@@ -400,9 +412,9 @@ export const AssistantDrawer: React.FC = () => {
         className={cx(s.resize, resizing && s.resizeOn)}
         role="separator"
         aria-orientation="vertical"
-        aria-label="Resize the assistant drawer"
+        aria-label={tr('Resize the assistant drawer')}
         tabIndex={0}
-        title="Drag to resize · double-click to reset"
+        title={tr('Drag to resize · double-click to reset')}
         onPointerDown={(e) => {
           e.preventDefault()
           setResizing(true)
@@ -427,15 +439,15 @@ export const AssistantDrawer: React.FC = () => {
       </div>
 
       <header className={s.header}>
-        <span className={s.title}>Assistant</span>
+        <span className={s.title}>{tr('Assistant')}</span>
         {drawerKey && <span className={s.hint}>{drawerKey}</span>}
-        <Button size="sm" variant="subtle" icon title="New conversation" aria-label="New conversation" disabled={messages.length === 0 || busy} onClick={clearAssistant}>
+        <Button size="sm" variant="subtle" icon title={tr('New conversation')} aria-label={tr('New conversation')} disabled={messages.length === 0 || busy} onClick={clearAssistant}>
           ＋
         </Button>
-        <Button size="sm" variant="subtle" icon title="More actions" aria-label="More assistant actions" onClick={(e) => openUnder(e, overflowItems, 220)}>
+        <Button size="sm" variant="subtle" icon title={tr('More actions')} aria-label={tr('More assistant actions')} onClick={(e) => openUnder(e, overflowItems, 220)}>
           ⋯
         </Button>
-        <Button size="sm" variant="subtle" icon title="Close assistant" aria-label="Close assistant" onClick={() => setOverlay({ assistantOpen: false })}>
+        <Button size="sm" variant="subtle" icon title={tr('Close assistant')} aria-label={tr('Close assistant')} onClick={() => setOverlay({ assistantOpen: false })}>
           ×
         </Button>
       </header>
@@ -443,8 +455,8 @@ export const AssistantDrawer: React.FC = () => {
       <div className={s.body} ref={listRef} onScroll={onListScroll}>
         {messages.length === 0 && (
           <div className={s.intro}>
-            <p className={s.introCopy}>Ask for anything you can do in AutoSermon</p>
-            {CHIPS.map((c) => (
+            <p className={s.introCopy}>{tr('Ask for anything you can do in AutoSermon')}</p>
+            {chips().map((c) => (
               <button key={c} type="button" className={s.chip} disabled={busy || blocked} onClick={() => send(c)}>
                 {c}
               </button>
@@ -458,21 +470,21 @@ export const AssistantDrawer: React.FC = () => {
       {showBanner && (
         <div className={s.banner} role="status">
           <span className={s.bannerBody}>
-            {turnedOff ? 'The assistant is turned off' : locked ? assistantGate.message : 'The assistant needs an AI provider'}
+            {turnedOff ? tr('The assistant is turned off') : locked ? assistantGate.message : tr('The assistant needs an AI provider')}
             <span>
               {turnedOff ? (
                 <Button size="md" onClick={() => void patchSettings({ ai: { assistantEnabled: true } })}>
-                  Turn on
+                  {tr('Turn on')}
                 </Button>
               ) : locked ? (
                 // Locked only on AutoSermon Cloud: out of credits, or a lapsed plan.
                 assistantGate.reason === 'quota' && !assistantGate.needs ? (
                   <Button size="md" onClick={openAiSettings}>
-                    AI providers
+                    {tr('AI providers')}
                   </Button>
-                ) : (
+                ) : APP_STORE ? null : (
                   <Button size="md" onClick={() => void window.autosermon['account:openWorkspace']('billing')}>
-                    {assistantGate.needs ? `Upgrade to ${assistantGate.needs.name}` : 'Update billing'}
+                    {assistantGate.needs ? tr('Upgrade to {plan}', { plan: assistantGate.needs.name }) : tr('Update billing')}
                   </Button>
                 )
               ) : (
@@ -485,11 +497,11 @@ export const AssistantDrawer: React.FC = () => {
                         setSettingsPage('account')
                       }}
                     >
-                      Sign in
+                      {tr('Sign in')}
                     </Button>
                   ) : null}
                   <Button size="md" variant="primary" onClick={openAiSettings}>
-                    Set up AI provider
+                    {tr('Set up AI provider')}
                   </Button>
                 </>
               )}
@@ -499,7 +511,7 @@ export const AssistantDrawer: React.FC = () => {
       )}
 
       {attachments.length > 0 && (
-        <div className={s.composerAttachments} aria-label="Attached files">
+        <div className={s.composerAttachments} aria-label={tr('Attached files')}>
           {attachments.map((a) => (
             <AttachmentChip key={a.id} a={a} onRemove={() => removeAttachment(a.id)} />
           ))}
@@ -519,7 +531,7 @@ export const AssistantDrawer: React.FC = () => {
           multiple
           accept={ACCEPT}
           hidden
-          aria-label="Attach files"
+          aria-label={tr('Attach files')}
           onChange={(e) => {
             const files = e.target.files
             if (files?.length) void attachFiles(files)
@@ -529,8 +541,8 @@ export const AssistantDrawer: React.FC = () => {
         <Button
           variant="subtle"
           icon
-          title="Attach files"
-          aria-label="Attach files"
+          title={tr('Attach files')}
+          aria-label={tr('Attach files')}
           disabled={busy || blocked || attaching}
           onClick={() => fileRef.current?.click()}
           style={{ height: 36, width: 36 }}
@@ -549,9 +561,9 @@ export const AssistantDrawer: React.FC = () => {
           className={s.input}
           value={draft}
           placeholder={
-            locked ? (assistantGate.reason === 'quota' ? 'No AI credits left' : 'Subscription inactive') : unconnected ? 'Needs an AI provider' : 'Ask anything…'
+            locked ? (assistantGate.reason === 'quota' ? tr('No AI credits left') : tr('Subscription inactive')) : unconnected ? tr('Needs an AI provider') : tr('Ask anything…')
           }
-          aria-label="Message the assistant"
+          aria-label={tr('Message the assistant')}
           disabled={busy || blocked}
           onChange={(e) => setDraft(e.target.value)}
           onKeyDown={(e) => {
@@ -562,25 +574,25 @@ export const AssistantDrawer: React.FC = () => {
           }}
         />
         {busy ? (
-          <Button title="Stop" aria-label="Stop the assistant" onClick={stopAssistant} style={{ height: 36 }}>
-            Stop
+          <Button title={tr('Stop')} aria-label={tr('Stop the assistant')} onClick={stopAssistant} style={{ height: 36 }}>
+            {tr('Stop')}
           </Button>
         ) : (
           <Button
             type="submit"
             variant="primary"
-            title={locked ? assistantGate.message : 'Send (Enter)'}
+            title={locked ? assistantGate.message : tr('Send (Enter)')}
             disabled={blocked || attaching || draft.trim().length === 0}
             style={{ height: 36 }}
           >
-            Send
+            {tr('Send')}
           </Button>
         )}
       </form>
 
       {dragging && (
         <div className={s.dropZone} aria-hidden="true">
-          Drop to attach
+          {tr('Drop to attach')}
         </div>
       )}
 

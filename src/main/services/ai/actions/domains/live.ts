@@ -6,7 +6,9 @@
  * The stream key is the church's secret: it is typed into Settings › Live by
  * the operator and never passes through the assistant.
  */
+import { tr, trx } from '../../../../../shared/i18n'
 import type { StreamAppEvent, StreamSettings, StreamSourceKey, StreamState, SwitchRule } from '@shared/types'
+import { plainWords } from '@shared/words'
 import { MAX_RULES, STREAM_EVENTS, coerceAutoSwitch, sourceName } from '@shared/stream'
 import {
   CAMERA_CONTROLS,
@@ -25,19 +27,19 @@ import {
   type SwitcherView
 } from '@shared/switcher'
 import { makeId } from '@shared/defaults'
-import { andList, link, q, remember } from '../helpers'
+import { codeWord, andList, link, q, remember } from '../helpers'
 import * as R from '../resolve'
 import { bool, int, nullable, num, object, oneOf, opt, shape, str } from '../schema'
 import { ActionError, type ActionEnv, type ActionSpec } from '../types'
 
-const liveLink = link('Live', { kind: 'screen', screen: 'live' })
-const settingsLink = (tab?: string): ReturnType<typeof link> => link('Settings', { kind: 'settings', page: 'live', ...(tab ? { tab } : {}) })
+const liveLink = (): ReturnType<typeof link> => link(trx('page', 'Live'), { kind: 'screen', screen: 'live' })
+const settingsLink = (tab?: string): ReturnType<typeof link> => link(tr('Settings'), { kind: 'settings', page: 'live', ...(tab ? { tab } : {}) })
 
 const stateOf = (env: ActionEnv): Promise<StreamState> => env.ctx.invoke('stream:state')
 const streamSettings = (env: ActionEnv): StreamSettings => env.ctx.settings().stream
 const press = (env: ActionEnv, command: SwitcherCommand): Promise<void> => env.ctx.invoke('stream:command', command)
 
-const norm = (s: string): string => s.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim()
+const norm = (s: string): string => plainWords(s).join(' ')
 const ids = (list: ReadonlyArray<{ id: string }>): string[] => list.map((x) => x.id)
 const labelOf = (list: ReadonlyArray<{ id: string; label: string }>, id: string): string => list.find((x) => x.id === id)?.label ?? id
 
@@ -133,9 +135,9 @@ const patchStream = async (env: ActionEnv, path: string, before: Partial<StreamS
 
 const ruleWords = (rule: SwitchRule, state: StreamState): string => {
   const names = (k: StreamSourceKey): string => sourceName(k, state.switcher.sources)
-  if (rule.kind === 'cover') return `nobody on ${names(rule.watch)} for ${rule.afterSeconds}s: cut to ${names(rule.to)}, back after ${rule.backSeconds}s`
-  if (rule.kind === 'activity') return `movement (${rule.level}) on ${rule.sources.map(names).join(', ')} for ${rule.afterSeconds}s: cut to it for up to ${rule.maxSeconds}s`
-  return `when ${rule.event}: cut to ${names(rule.to)} for ${rule.holdSeconds}s`
+  if (rule.kind === 'cover') return tr('nobody on {watch} for {after}s: cut to {to}, back after {back}s', { watch: names(rule.watch), after: rule.afterSeconds, to: names(rule.to), back: rule.backSeconds })
+  if (rule.kind === 'activity') return tr('movement on {sources} for {after}s: cut to it for up to {max}s', { sources: rule.sources.map(names).join(', '), after: rule.afterSeconds, max: rule.maxSeconds })
+  return tr('when {event}: cut to {to} for {hold}s', { event: codeWord(rule.event), to: names(rule.to), hold: rule.holdSeconds })
 }
 
 const findRule = (env: ActionEnv, ref: unknown): { rule: SwitchRule; index: number } => {
@@ -168,12 +170,14 @@ export const liveActions: ActionSpec[] = [
     args: object({}),
     describeCall: (_a, env) => {
       const s = streamSettings(env)
-      return `Start streaming to ${s.service === 'youtube' ? 'YouTube' : 'the custom server'}, sent by ${s.switcher === 'atem' && s.sender === 'atem' ? 'the ATEM' : 'this computer'}`
+      const atem = s.switcher === 'atem' && s.sender === 'atem'
+      if (s.service === 'youtube') return atem ? tr('Start streaming to YouTube, sent by the ATEM') : tr('Start streaming to YouTube, sent by this computer')
+      return atem ? tr('Start streaming to the custom server, sent by the ATEM') : tr('Start streaming to the custom server, sent by this computer')
     },
     async run(_a, env) {
       if (!streamSettings(env).hasKey) throw new ActionError('SECRET: the stream key is typed by the operator in Settings › Live. Open it for them with open_settings {page: "live"}.')
       const st = await env.ctx.invoke('stream:start')
-      return { summary: st.status === 'live' ? 'The stream is live' : 'The stream is starting', data: { status: st.status }, link: liveLink }
+      return { summary: st.status === 'live' ? tr('The stream is live') : tr('The stream is starting'), data: { status: st.status }, link: liveLink() }
     }
   },
   {
@@ -185,10 +189,10 @@ export const liveActions: ActionSpec[] = [
     runs: 'main',
     ipc: ['stream:stop'],
     args: object({}),
-    describeCall: () => 'End the live stream; viewers see it end',
+    describeCall: () => tr('End the live stream; viewers see it end'),
     async run(_a, env) {
       await env.ctx.invoke('stream:stop')
-      return { summary: 'Ended the stream', link: liveLink }
+      return { summary: tr('Ended the stream'), link: liveLink() }
     }
   },
   {
@@ -200,11 +204,11 @@ export const liveActions: ActionSpec[] = [
     runs: 'main',
     ipc: ['stream:installEncoder'],
     args: object({}),
-    describeCall: () => 'Download the stream encoder (about 30 MB)',
+    describeCall: () => tr('Download the stream encoder (about 30 MB)'),
     async run(_a, env) {
       const st = await env.ctx.invoke('stream:installEncoder')
       if (st.ffmpeg.state !== 'ready') throw new ActionError(st.ffmpeg.error ?? 'The encoder did not download.')
-      return { summary: 'The encoder is ready', link: settingsLink() }
+      return { summary: tr('The encoder is ready'), link: settingsLink() }
     }
   },
   {
@@ -215,10 +219,10 @@ export const liveActions: ActionSpec[] = [
     runs: 'main',
     ipc: ['stream:clearKey'],
     args: object({}),
-    describeCall: () => 'Forget the stored stream key on this computer',
+    describeCall: () => tr('Forget the stored stream key on this computer'),
     async run(_a, env) {
       await env.ctx.invoke('stream:clearKey')
-      return { summary: 'Forgot the stream key', link: settingsLink() }
+      return { summary: tr('Forgot the stream key'), link: settingsLink() }
     }
   },
 
@@ -234,10 +238,10 @@ export const liveActions: ActionSpec[] = [
     args: object({}),
     async run(_a, env) {
       const was = await env.ctx.invoke('recorder:status')
-      if (was.video.state !== 'idle') return { summary: was.video.state === 'paused' ? 'A recording is paused: pause_recording goes on with it' : 'Already recording', link: liveLink }
+      if (was.video.state !== 'idle') return { summary: was.video.state === 'paused' ? tr('A recording is paused: pause_recording goes on with it') : tr('Already recording'), link: liveLink() }
       const st = await env.ctx.invoke('recorder:start')
       const files = [st.video.file, st.audio.file].filter((f): f is string => Boolean(f))
-      return { summary: 'Started recording', ...(files.length ? { data: { files } } : {}), link: liveLink }
+      return { summary: tr('Started recording'), ...(files.length ? { data: { files } } : {}), link: liveLink() }
     }
   },
   {
@@ -250,10 +254,10 @@ export const liveActions: ActionSpec[] = [
     args: object({}),
     async run(_a, env) {
       const was = await env.ctx.invoke('recorder:status')
-      if (was.video.state === 'idle') return { summary: 'Nothing was recording' }
+      if (was.video.state === 'idle') return { summary: tr('Nothing was recording') }
       await env.ctx.invoke('recorder:stop')
       const files = [was.video.file, was.audio.file].filter((f): f is string => Boolean(f))
-      return { summary: `Stopped recording${files.length ? ` and saved ${andList(files.map((f) => f.split(/[\\/]/).pop() ?? f))}` : ''}`, ...(files.length ? { data: { files } } : {}), link: liveLink }
+      return { summary: files.length ? tr('Stopped recording and saved {files}', { files: andList(files.map((f) => f.split(/[\\/]/).pop() ?? f)) }) : tr('Stopped recording'), ...(files.length ? { data: { files } } : {}), link: liveLink() }
     }
   },
   {
@@ -267,7 +271,7 @@ export const liveActions: ActionSpec[] = [
     async run(_a, env) {
       if ((await env.ctx.invoke('recorder:status')).video.state === 'idle') throw new ActionError('Nothing is recording.')
       const st = await env.ctx.invoke('recorder:pause')
-      return { summary: st.video.state === 'paused' ? 'Paused the recording' : 'Resumed the recording', link: liveLink }
+      return { summary: st.video.state === 'paused' ? tr('Paused the recording') : tr('Resumed the recording'), link: liveLink() }
     }
   },
   {
@@ -280,7 +284,7 @@ export const liveActions: ActionSpec[] = [
     args: object({}),
     async run(_a, env) {
       await env.ctx.invoke('recorder:openFolder')
-      return { summary: 'Opened the recordings folder' }
+      return { summary: tr('Opened the recordings folder') }
     }
   },
   {
@@ -298,7 +302,7 @@ export const liveActions: ActionSpec[] = [
       const set = defined({ name: a.name as string | undefined, iso: a.iso as boolean | undefined, switchDisk: a.switchDisk === true ? true : undefined })
       if (!Object.keys(set).length) throw new ActionError('Say name, iso or switchDisk.')
       await press(env, { kind: 'recordingSettings', ...set })
-      return { summary: `Recording: ${[a.name !== undefined ? `named ${q(String(a.name))}` : '', a.iso !== undefined ? `inputs ${a.iso ? 'on' : 'off'}` : '', a.switchDisk ? 'on the other disk' : ''].filter(Boolean).join(', ')}`, link: liveLink }
+      return { summary: `${tr('Recording')}: ${[a.name !== undefined ? tr('named {name}', { name: q(String(a.name)) }) : '', a.iso !== undefined ? (a.iso ? tr('inputs on') : tr('inputs off')) : '', a.switchDisk ? tr('on the other disk') : ''].filter(Boolean).join(', ')}`, link: liveLink() }
     }
   },
 
@@ -317,7 +321,7 @@ export const liveActions: ActionSpec[] = [
         await env.ctx.invoke('stream:preview', src.key)
         await env.ctx.invoke('stream:transition')
       } else await env.ctx.invoke('stream:program', src.key)
-      return { summary: `${src.name} is on air`, link: liveLink }
+      return { summary: tr('{name} is on air', { name: src.name }), link: liveLink() }
     }
   },
   {
@@ -331,7 +335,7 @@ export const liveActions: ActionSpec[] = [
     async run(a, env) {
       const src = await sourceFor(env, a.source)
       await env.ctx.invoke('stream:preview', src.key)
-      return { summary: `${src.name} is on Preview`, link: liveLink }
+      return { summary: tr('{name} is on Preview', { name: src.name }), link: liveLink() }
     }
   },
   {
@@ -346,7 +350,7 @@ export const liveActions: ActionSpec[] = [
       const { sources, preview, transition } = await switcher(env)
       if (!preview && transition.next.background) throw new ActionError('Nothing is on Preview.')
       await env.ctx.invoke(a.how === 'transition' ? 'stream:transition' : 'stream:cut')
-      return { summary: transition.next.background && preview ? `${sourceName(preview, sources)} is on air` : 'Took the next transition', link: liveLink }
+      return { summary: transition.next.background && preview ? tr('{name} is on air', { name: sourceName(preview, sources) }) : tr('Took the next transition'), link: liveLink() }
     }
   },
   {
@@ -362,7 +366,7 @@ export const liveActions: ActionSpec[] = [
       const s = st.auto.suggestion
       if (!s) throw new ActionError('Automatic switching has nothing to offer just now.')
       await env.ctx.invoke('stream:take')
-      return { summary: `Took ${sourceName(s.source, st.switcher.sources)}: ${s.reason}`, link: liveLink }
+      return { summary: tr('Took {name}: {reason}', { name: sourceName(s.source, st.switcher.sources), reason: s.reason }), link: liveLink() }
     }
   },
   {
@@ -378,7 +382,7 @@ export const liveActions: ActionSpec[] = [
       const was = streamSettings(env).auto.mode
       remember(env, 'settings', 'stream.auto.mode', { stream: { auto: { mode: was } } })
       await env.ctx.invoke('stream:setAutoMode', a.mode as 'off')
-      return { summary: `Automatic switching is ${String(a.mode)}`, link: liveLink }
+      return { summary: tr('Automatic switching is {mode}', { mode: codeWord(a.mode) }), link: liveLink() }
     }
   },
 
@@ -442,16 +446,16 @@ export const liveActions: ActionSpec[] = [
       if (('x' in wipe || 'y' in wipe) && !isIris((a.pattern as never) ?? t.wipe.pattern)) throw new ActionError('x and y are where a circle, rectangle or diamond opens from: choose one of those patterns.')
       if (Object.keys(wipe).length) {
         await press(env, { kind: 'wipe', set: wipe })
-        done.push('the wipe’s settings')
+        done.push(tr('the wipe’s settings'))
       }
       if (now === 'dve' && Object.keys(turns).length) {
         await press(env, { kind: 'dve', set: turns })
-        done.push('the DVE’s settings')
+        done.push(tr('the DVE’s settings'))
       }
       if (a.dipSource !== undefined) {
         const src = pickSource(a.dipSource, view.sources)
         await press(env, { kind: 'dip', source: src.key })
-        done.push(`dips through ${src.name}`)
+        done.push(tr('dips through {name}', { name: src.name }))
       }
       const sting = defined({
         player: a.player !== undefined ? numbered(a.player, view.players.length, 'media player') : undefined,
@@ -461,23 +465,23 @@ export const liveActions: ActionSpec[] = [
       if (Object.keys(sting).length) {
         if (!t.sting) throw new ActionError('This switcher has no stinger transition.')
         await press(env, { kind: 'sting', set: sting })
-        done.push('the sting’s settings')
+        done.push(tr('the sting’s settings'))
       }
       if (a.background !== undefined) {
         await press(env, { kind: 'next', part: 'background', on: a.background === true })
-        done.push(`background ${a.background ? 'in' : 'out'}`)
+        done.push(a.background ? tr('background in') : tr('background out'))
       }
       if (a.key !== undefined) {
         const key = numbered(a.key, view.keys.length, 'key')
         await press(env, { kind: 'next', part: key, on: a.keyOn !== false })
-        done.push(`key ${key + 1} ${a.keyOn !== false ? 'in' : 'out'}`)
+        done.push(a.keyOn !== false ? tr('key {n} in', { n: key + 1 }) : tr('key {n} out', { n: key + 1 }))
       }
       if (a.preview !== undefined) {
         await press(env, { kind: 'previewTransition', on: a.preview === true })
-        done.push(a.preview ? 'on Preview' : 'on air')
+        done.push(a.preview ? tr('on Preview') : tr('on air'))
       }
       if (!done.length) throw new ActionError('Say what to change: style, pattern, move, seconds, background, key with keyOn, or preview.')
-      return { summary: `Next transition: ${done.join(', ')}`, link: liveLink }
+      return { summary: tr('Next transition: {changes}', { changes: done.join(', ') }), link: liveLink() }
     }
   },
   {
@@ -493,7 +497,7 @@ export const liveActions: ActionSpec[] = [
       await switcher(env)
       const p = Number(a.percent)
       await press(env, { kind: 'position', position: p / 100 })
-      return { summary: p >= 100 ? 'Took the transition to air with the fader' : `Fader at ${Math.round(p)}%`, link: liveLink }
+      return { summary: p >= 100 ? tr('Took the transition to air with the fader') : tr('Fader at {percent}%', { percent: Math.round(p) }), link: liveLink() }
     }
   },
   {
@@ -508,11 +512,11 @@ export const liveActions: ActionSpec[] = [
     async run(a, env) {
       const { fade } = await switcher(env)
       if (a.seconds !== undefined) await press(env, { kind: 'fadeRate', ms: ms(a.seconds) })
-      if (a.seconds !== undefined && a.on === undefined) return { summary: `Fade to black takes ${Number(a.seconds)}s`, link: liveLink }
+      if (a.seconds !== undefined && a.on === undefined) return { summary: tr('Fade to black takes {seconds}s', { seconds: Number(a.seconds) }), link: liveLink() }
       const black = fade.active ? !fade.black : fade.black
-      if (a.on === black) return { summary: black ? 'The program is already black' : 'The program is not black', link: liveLink }
+      if (a.on === black) return { summary: black ? tr('The program is already black') : tr('The program is not black'), link: liveLink() }
       await press(env, { kind: 'fadeToBlack' })
-      return { summary: black ? 'Fading up from black' : 'Fading to black', link: liveLink }
+      return { summary: black ? tr('Fading up from black') : tr('Fading to black'), link: liveLink() }
     }
   },
   {
@@ -581,17 +585,17 @@ export const liveActions: ActionSpec[] = [
       if (Object.keys(set).length) {
         await press(env, { kind: 'key', key, set })
         if (type !== undefined) done.push(labelOf(KEY_TYPES, String(type)))
-        if (set.fill !== undefined) done.push(set.fill ? sourceName(set.fill, [...view.sources, ...view.keySources]) : 'nothing in it')
+        if (set.fill !== undefined) done.push(set.fill ? sourceName(set.fill, [...view.sources, ...view.keySources]) : tr('nothing in it'))
         if (a.position !== undefined) done.push(labelOf(PIP_POSITIONS, String(a.position)).toLowerCase())
-        if (!done.length) done.push('settings changed')
+        if (!done.length) done.push(tr('settings changed'))
       }
       if (a.on !== undefined) {
         if (a.on === true && (set.fill === undefined ? view.keys[key].fill : set.fill) === null) throw new ActionError(`Key ${key + 1} has nothing in it: give source.`)
         await press(env, { kind: 'keyOnAir', key, on: a.on === true })
-        done.push(a.on ? 'on air' : 'off air')
+        done.push(a.on ? tr('on air') : tr('off air'))
       }
       if (!done.length) throw new ActionError('Say what to change: on, type, source, position, or the settings of its type.')
-      return { summary: `Key ${key + 1}: ${done.join(', ')}`, link: liveLink }
+      return { summary: tr('Key {n}: {changes}', { n: key + 1, changes: done.join(', ') }), link: liveLink() }
     }
   },
   {
@@ -610,8 +614,8 @@ export const liveActions: ActionSpec[] = [
       if (src) await press(env, { kind: 'key', key: 0, set: { type: 'dve', fill: src.key } })
       if (a.on !== undefined || a.position !== undefined) await press(env, { kind: 'pip', ...defined({ on: a.on as boolean | undefined, position: a.position as never }) })
       return {
-        summary: `Picture in picture: ${[src?.name, a.position !== undefined ? labelOf(PIP_POSITIONS, String(a.position)).toLowerCase() : '', a.on !== undefined ? (a.on ? 'on air' : 'off air') : ''].filter(Boolean).join(', ')}`,
-        link: liveLink
+        summary: `${tr('Picture in picture')}: ${[src?.name, a.position !== undefined ? labelOf(PIP_POSITIONS, String(a.position)).toLowerCase() : '', a.on !== undefined ? (a.on ? tr('on air') : tr('off air')) : ''].filter(Boolean).join(', ')}`,
+        link: liveLink()
       }
     }
   },
@@ -645,7 +649,7 @@ export const liveActions: ActionSpec[] = [
       const done: string[] = []
       if (Object.keys(set).length) {
         await press(env, { kind: 'dsk', dsk, set })
-        done.push(set.fill ? sourceName(set.fill, [...view.sources, ...view.keySources]) : set.fill === null ? 'nothing in it' : 'settings changed')
+        done.push(set.fill ? sourceName(set.fill, [...view.sources, ...view.keySources]) : set.fill === null ? tr('nothing in it') : tr('settings changed'))
       }
       const action = a.action as string | undefined
       if (action) {
@@ -654,10 +658,10 @@ export const liveActions: ActionSpec[] = [
           env,
           action === 'auto' ? { kind: 'dskAuto', dsk } : action === 'tie' || action === 'untie' ? { kind: 'dskTie', dsk, on: action === 'tie' } : { kind: 'dskOnAir', dsk, on: action === 'on' }
         )
-        done.push(action)
+        done.push({ on: tr('on air'), off: tr('off air'), auto: tr('auto'), tie: tr('tied'), untie: tr('untied') }[action] ?? action)
       }
       if (!done.length) throw new ActionError('Say action, source or seconds.')
-      return { summary: `DSK ${dsk + 1}: ${done.join(', ')}`, link: liveLink }
+      return { summary: tr('DSK {n}: {changes}', { n: dsk + 1, changes: done.join(', ') }), link: liveLink() }
     }
   },
   {
@@ -685,7 +689,7 @@ export const liveActions: ActionSpec[] = [
       const done: string[] = []
       if (a.layout !== undefined || a.background !== undefined || a.border !== undefined) {
         await press(env, { kind: 'super', set: defined({ layout: a.layout as string | undefined, background: a.background !== undefined ? from(a.background) : undefined, border: a.border as never }) })
-        done.push(a.layout !== undefined ? labelOf(SUPER_LAYOUTS, String(a.layout)).toLowerCase() : 'its background and border')
+        done.push(a.layout !== undefined ? labelOf(SUPER_LAYOUTS, String(a.layout)).toLowerCase() : tr('its background and border'))
       }
       const set = defined({
         on: a.on as boolean | undefined,
@@ -699,10 +703,10 @@ export const liveActions: ActionSpec[] = [
         const box = numbered(a.box, view.super.boxes.length, 'box')
         // What is put in a box is put there to be seen.
         await press(env, { kind: 'superBox', box, set: { ...(set.source && set.on === undefined ? { on: true } : {}), ...set } })
-        done.push(`box ${box + 1}${set.source ? ` ${sourceName(set.source, view.sources)}` : ''}${set.on === false ? ' off' : ''}`)
+        done.push([tr('box {n}', { n: box + 1 }), set.source ? sourceName(set.source, view.sources) : '', set.on === false ? tr('off') : ''].filter(Boolean).join(' '))
       }
       if (!done.length) throw new ActionError('Say layout, background, border, or a box with what to change.')
-      return { summary: `Super source: ${done.join(', ')}`, link: liveLink }
+      return { summary: tr('Super source: {changes}', { changes: done.join(', ') }), link: liveLink() }
     }
   },
   {
@@ -738,11 +742,11 @@ export const liveActions: ActionSpec[] = [
           done.push(q(asset.name))
         }
         if (pooled) done.push(q(pooled.name))
-        if (media === null) done.push('nothing in it')
+        if (media === null) done.push(tr('nothing in it'))
       }
-      if (typeof a.loop === 'boolean') done.push(`Loop ${a.loop ? 'on' : 'off'}`)
-      if (a.begin === true) done.push('at its beginning')
-      if (typeof a.playing === 'boolean') done.push(a.playing ? 'playing' : 'stopped')
+      if (typeof a.loop === 'boolean') done.push(a.loop ? tr('Loop on') : tr('Loop off'))
+      if (a.begin === true) done.push(tr('at its beginning'))
+      if (typeof a.playing === 'boolean') done.push(a.playing ? tr('playing') : tr('stopped'))
       if (!done.length) throw new ActionError('Say media, playing, begin or loop.')
       await press(env, {
         kind: 'player',
@@ -750,7 +754,7 @@ export const liveActions: ActionSpec[] = [
         ...(media !== undefined ? { media } : {}),
         ...defined({ playing: a.playing as boolean | undefined, loop: a.loop as boolean | undefined, begin: a.begin === true ? true : undefined })
       })
-      return { summary: `Media player ${player + 1}: ${done.join(', ')}`, link: liveLink }
+      return { summary: tr('Media player {n}: {changes}', { n: player + 1, changes: done.join(', ') }), link: liveLink() }
     }
   },
   {
@@ -767,7 +771,7 @@ export const liveActions: ActionSpec[] = [
       const value = String(a.color).trim()
       if (!/^#[0-9a-f]{6}$/i.test(value)) throw new ActionError('color must be hex, such as #1a1a1a.')
       await press(env, { kind: 'color', color, value })
-      return { summary: `Color ${color + 1} is ${value.toLowerCase()}`, link: liveLink }
+      return { summary: tr('Color {n} is {color}', { n: color + 1, color: value.toLowerCase() }), link: liveLink() }
     }
   },
   {
@@ -789,12 +793,12 @@ export const liveActions: ActionSpec[] = [
       const { audio, sources } = await switcher(env)
       if (!audio) throw new ActionError('This switcher has no audio mixer.')
       const text = String(a.channel ?? '').trim()
-      const said = [a.mix === 'afv' ? 'follows its picture' : a.mix, a.levelDb !== undefined ? `${Number(a.levelDb)} dB` : '', a.delayMs !== undefined ? `${Number(a.delayMs)} ms delay` : ''].filter(Boolean).join(', ')
+      const said = [a.mix === 'afv' ? tr('follows its picture') : a.mix === 'on' ? tr('on') : a.mix === 'off' ? tr('off') : '', a.levelDb !== undefined ? `${Number(a.levelDb)} dB` : '', a.delayMs !== undefined ? tr('{ms} ms delay', { ms: Number(a.delayMs) }) : ''].filter(Boolean).join(', ')
       const want = norm(text)
       if (want === 'master' || want === 'master level') {
         if (a.levelDb === undefined || a.mix !== undefined || a.delayMs !== undefined) throw new ActionError('The master has a level: give levelDb alone.')
         await press(env, { kind: 'master', gainDb: Number(a.levelDb) })
-        return { summary: `Master: ${said}`, link: liveLink }
+        return { summary: tr('Master: {said}', { said }), link: liveLink() }
       }
       if (want === 'headphones' || want === 'headphone') {
         if (!audio.headphones) throw new ActionError('This switcher’s headphones cannot be set from here.')
@@ -802,7 +806,7 @@ export const liveActions: ActionSpec[] = [
         const set = defined({ on: a.mix === undefined ? undefined : a.mix === 'on', gainDb: a.levelDb as number | undefined, device: a.device as string | undefined })
         if (!Object.keys(set).length) throw new ActionError('Say mix (on, off), levelDb or device.')
         await press(env, { kind: 'headphones', ...set })
-        return { summary: `Headphones: ${said || 'output changed'}`, link: liveLink }
+        return { summary: tr('Headphones: {changes}', { changes: said || tr('output changed') }), link: liveLink() }
       }
       // An ATEM's channels are its inputs: known by a camera's name as well as their own.
       const camera = sources.find((s) => norm(s.long) === want || norm(s.short) === want)?.key
@@ -814,7 +818,7 @@ export const liveActions: ActionSpec[] = [
       if (!said) throw new ActionError('Say mix (on, off, afv), levelDb or delayMs.')
       if (a.delayMs !== undefined && hits[0].delayMs === null) throw new ActionError(`${hits[0].name} cannot be delayed on this switcher.`)
       await press(env, { kind: 'audio', channel: hits[0].id, ...defined({ mix: a.mix as never, gainDb: a.levelDb as number | undefined, delayMs: a.delayMs as number | undefined }) })
-      return { summary: `${hits[0].name}: ${said}`, link: liveLink }
+      return { summary: tr('{name}: {said}', { name: hits[0].name, said }), link: liveLink() }
     }
   },
   {
@@ -840,7 +844,7 @@ export const liveActions: ActionSpec[] = [
       if (!has) throw new ActionError(`${cam.name} has no controls to set.`)
       if (a.reset === true) {
         await press(env, { kind: 'cameraReset', source: cam.key })
-        return { summary: `Reset ${cam.name}`, link: liveLink }
+        return { summary: tr('Reset {name}', { name: cam.name }), link: liveLink() }
       }
       const control = has.find((c) => c.id === a.control)
       if (!control) throw new ActionError(`${a.control ? `${cam.name} has no ${labelOf(CAMERA_CONTROLS, String(a.control)).toLowerCase()} to set` : 'Say which control'}. It has: ${has.map((c) => c.id).join(', ')}.`)
@@ -849,7 +853,7 @@ export const liveActions: ActionSpec[] = [
       if (a.auto === true && control.auto === null) throw new ActionError(`${cam.name} does not set its ${labelOf(CAMERA_CONTROLS, control.id).toLowerCase()} by itself.`)
       await press(env, { kind: 'camera', source: cam.key, control: control.id, ...set })
       const after = (await stateOf(env)).switcher.cameras[cam.key]?.find((c) => c.id === control.id)
-      return { summary: `${cam.name}: ${labelOf(CAMERA_CONTROLS, control.id).toLowerCase()} ${after?.auto ? 'automatic' : (after?.text ?? '')}`.trim(), link: liveLink }
+      return { summary: `${cam.name}: ${labelOf(CAMERA_CONTROLS, control.id).toLowerCase()} ${after?.auto ? tr('automatic') : (after?.text ?? '')}`.trim(), link: liveLink() }
     }
   },
   {
@@ -867,7 +871,7 @@ export const liveActions: ActionSpec[] = [
       if (!out) throw new ActionError(view.outs.length ? `There is no output ${q(text)}. There are: ${view.outs.map((o) => o.name).join(', ')}.` : 'The switcher has no outputs to set.')
       const src = pickSource(a.source, view.outSources)
       await press(env, { kind: 'out', out: out.id, source: src.key })
-      return { summary: `${out.name} shows ${src.name}`, link: liveLink }
+      return { summary: tr('{name} shows {name2}', { name: out.name, name2: src.name }), link: liveLink() }
     }
   },
   {
@@ -885,10 +889,10 @@ export const liveActions: ActionSpec[] = [
       if (a.stop === true) {
         if (view.macroRecording !== null) {
           await press(env, { kind: 'macroRecordStop' })
-          return { summary: 'Saved the macro', link: liveLink }
+          return { summary: tr('Saved the macro'), link: liveLink() }
         }
         await press(env, { kind: 'macroStop' })
-        return { summary: 'Stopped the macro', link: liveLink }
+        return { summary: tr('Stopped the macro'), link: liveLink() }
       }
       if (a.record !== undefined) {
         if (view.kind !== 'atem') throw new ActionError('Macros on this computer are made with create_macro.')
@@ -897,7 +901,7 @@ export const liveActions: ActionSpec[] = [
         const id = /^\d+$/.test(text) ? String(Number(text) - 1) : free
         if (id === undefined) throw new ActionError('The switcher has no free macro.')
         await press(env, { kind: 'macroRecord', id, name: String(a.record).trim() || `Macro ${Number(id) + 1}` })
-        return { summary: `Recording the macro ${q(String(a.record))}: stop saves it`, link: liveLink }
+        return { summary: tr('Recording the macro {record}: stop saves it', { record: q(String(a.record)) }), link: liveLink() }
       }
       const named = view.macros.filter((m) => norm(m.name) === norm(text))
       const macro = /^\d+$/.test(text) ? (view.kind === 'atem' ? view.macros.find((m) => m.id === String(Number(text) - 1)) : view.macros[Number(text) - 1]) : named[0]
@@ -905,7 +909,7 @@ export const liveActions: ActionSpec[] = [
         throw new ActionError(`The switcher has no macro ${q(text)}. It has: ${view.macros.map((m, i) => `${view.kind === 'atem' ? Number(m.id) + 1 : i + 1} ${m.name}`).join(', ') || 'none'}.`)
       }
       await press(env, { kind: 'macro', id: macro.id })
-      return { summary: `Ran the macro ${q(macro.name)}`, link: liveLink }
+      return { summary: tr('Ran the macro {name}', { name: q(macro.name) }), link: liveLink() }
     }
   },
 
@@ -926,7 +930,7 @@ export const liveActions: ActionSpec[] = [
         await env.ctx.invoke('settings:patch', { stream: { switcher: 'atem', sender: 'atem' } } as never)
       }
       const view = await env.ctx.invoke('atem:connect', address || undefined)
-      return { summary: view.status === 'connected' ? `Connected to ${view.model}` : `Connecting to ${view.address}`, data: { status: view.status }, link: liveLink }
+      return { summary: view.status === 'connected' ? tr('Connected to {model}', { model: view.model }) : tr('Connecting to {address}', { address: view.address }), data: { status: view.status }, link: liveLink() }
     }
   },
   {
@@ -939,7 +943,7 @@ export const liveActions: ActionSpec[] = [
     args: object({}),
     async run(_a, env) {
       await env.ctx.invoke('atem:disconnect')
-      return { summary: 'Disconnected from the switcher', link: liveLink }
+      return { summary: tr('Disconnected from the switcher'), link: liveLink() }
     }
   },
   {
@@ -955,7 +959,7 @@ export const liveActions: ActionSpec[] = [
       const window = numbered(a.window, view.multiview?.windows.length ?? 0, 'multiview window')
       const src = pickSource(a.source, view.sources)
       await press(env, { kind: 'multiviewWindow', window: view.multiview!.windows[window].index, source: src.key })
-      return { summary: `Multiview window ${window + 1} shows ${src.name}`, link: liveLink }
+      return { summary: tr('Multiview window {n} shows {name}', { n: window + 1, name: src.name }), link: liveLink() }
     }
   },
 
@@ -1019,7 +1023,7 @@ export const liveActions: ActionSpec[] = [
       const auto = coerceAutoSwitch({ ...s.auto, rules: [...s.auto.rules, rule] })
       await patchStream(env, 'auto.rules', { auto: s.auto }, { auto })
       const state = await stateOf(env)
-      return { summary: `Added rule ${auto.rules.length}: ${ruleWords(rule, state)}`, data: { id }, link: settingsLink('Automatic switching') }
+      return { summary: tr('Added rule {n}: {rule}', { n: auto.rules.length, rule: ruleWords(rule, state) }), data: { id }, link: settingsLink('Automatic switching') }
     }
   },
   {
@@ -1065,7 +1069,7 @@ export const liveActions: ActionSpec[] = [
       const rules = s.auto.rules.map((r, i) => (i === index ? next : r))
       await patchStream(env, 'auto.rules', { auto: s.auto }, { auto: coerceAutoSwitch({ ...s.auto, rules }) })
       const state = await stateOf(env)
-      return { summary: `Rule ${index + 1}${next.enabled ? '' : ' (off)'}: ${ruleWords(next, state)}`, link: settingsLink('Automatic switching') }
+      return { summary: next.enabled ? tr('Rule {n}: {rule}', { n: index + 1, rule: ruleWords(next, state) }) : tr('Rule {n} (off): {rule}', { n: index + 1, rule: ruleWords(next, state) }), link: settingsLink('Automatic switching') }
     }
   },
   {
@@ -1083,7 +1087,7 @@ export const liveActions: ActionSpec[] = [
       const rules = s.auto.rules.filter((_, i) => i !== index)
       rules.splice(to, 0, rule)
       await patchStream(env, 'auto.rules', { auto: s.auto }, { auto: { ...s.auto, rules } })
-      return { summary: `Moved rule ${index + 1} to ${to + 1}`, link: settingsLink('Automatic switching') }
+      return { summary: tr('Moved rule {n} to {to}', { n: index + 1, to: to + 1 }), link: settingsLink('Automatic switching') }
     }
   },
   {
@@ -1098,7 +1102,7 @@ export const liveActions: ActionSpec[] = [
       const s = streamSettings(env)
       const { index } = findRule(env, a.rule)
       await patchStream(env, 'auto.rules', { auto: s.auto }, { auto: { ...s.auto, rules: s.auto.rules.filter((_, i) => i !== index) } })
-      return { summary: `Removed rule ${index + 1}`, link: settingsLink('Automatic switching') }
+      return { summary: tr('Removed rule {n}', { n: index + 1 }), link: settingsLink('Automatic switching') }
     }
   }
 ]

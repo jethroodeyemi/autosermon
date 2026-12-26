@@ -8,6 +8,7 @@
  * from sight. The rules for that live here, in one place, for the library that
  * keeps them and the window that edits them.
  */
+import { tr } from './i18n'
 import type { Id, Macro, MacroCollection } from './types'
 import { makeId } from './defaults'
 import { coerceSlideActions } from './slide-actions'
@@ -36,27 +37,27 @@ export const MACRO_ICONS = [
 
 export type MacroIcon = (typeof MACRO_ICONS)[number]
 
-/** The colours Change Color offers, with the names its menu shows. White words read on every one. */
-export const MACRO_COLORS: ReadonlyArray<{ name: string; hex: string }> = [
-  { name: 'Navy', hex: '#1e3a8a' },
-  { name: 'Blue', hex: '#2563eb' },
-  { name: 'Cyan', hex: '#0e7490' },
-  { name: 'Teal', hex: '#0f766e' },
-  { name: 'Green', hex: '#15803d' },
-  { name: 'Olive', hex: '#4d7c0f' },
-  { name: 'Amber', hex: '#b45309' },
-  { name: 'Orange', hex: '#c2410c' },
-  { name: 'Red', hex: '#b91c1c' },
-  { name: 'Pink', hex: '#be185d' },
-  { name: 'Purple', hex: '#6d28d9' },
-  { name: 'Gray', hex: '#525252' }
+/** The colours Change Color offers, with the names its menu shows (`label`) and the ones the assistant gives. White words read on every one. */
+export const MACRO_COLORS: ReadonlyArray<{ name: string; label: string; hex: string }> = [
+  { name: 'Navy', get label() { return tr('Navy') }, hex: '#1e3a8a' },
+  { name: 'Blue', get label() { return tr('Blue') }, hex: '#2563eb' },
+  { name: 'Cyan', get label() { return tr('Cyan') }, hex: '#0e7490' },
+  { name: 'Teal', get label() { return tr('Teal') }, hex: '#0f766e' },
+  { name: 'Green', get label() { return tr('Green') }, hex: '#15803d' },
+  { name: 'Olive', get label() { return tr('Olive') }, hex: '#4d7c0f' },
+  { name: 'Amber', get label() { return tr('Amber') }, hex: '#b45309' },
+  { name: 'Orange', get label() { return tr('Orange') }, hex: '#c2410c' },
+  { name: 'Red', get label() { return tr('Red') }, hex: '#b91c1c' },
+  { name: 'Pink', get label() { return tr('Pink') }, hex: '#be185d' },
+  { name: 'Purple', get label() { return tr('Purple') }, hex: '#6d28d9' },
+  { name: 'Gray', get label() { return tr('Gray') }, hex: '#525252' }
 ]
 
 export const DEFAULT_MACRO_COLOR = MACRO_COLORS[0].hex
 export const DEFAULT_MACRO_ICON: MacroIcon = 'macro'
 
 /** The collection a library starts with, as ProPresenter's does. */
-export const DEFAULT_MACRO_COLLECTION: Readonly<MacroCollection> = { id: 'macro-collection-default', name: 'Default collection', macroIds: [] }
+export const DEFAULT_MACRO_COLLECTION: Readonly<MacroCollection> = { id: 'macro-collection-default', get name() { return tr('Default collection') }, macroIds: [] }
 
 const NAME_MAX = 80
 
@@ -77,7 +78,7 @@ export const coerceMacro = (raw: unknown): Macro | null => {
   const createdAt = stamp(raw.createdAt, now)
   return {
     id: idOf(raw.id) ?? makeId(),
-    name: nameOf(raw.name, 'Macro'),
+    name: nameOf(raw.name, tr('Macro')),
     color: macroColor(raw.color) ?? DEFAULT_MACRO_COLOR,
     icon: isMacroIcon(raw.icon) ? raw.icon : DEFAULT_MACRO_ICON,
     actions: coerceSlideActions(raw.actions),
@@ -91,7 +92,7 @@ export const coerceMacro = (raw: unknown): Macro | null => {
 export const coerceMacroCollection = (raw: unknown): MacroCollection | null => {
   if (!isRecord(raw)) return null
   const ids = Array.isArray(raw.macroIds) ? raw.macroIds.map(idOf).filter((id): id is Id => id !== null) : []
-  return { id: idOf(raw.id) ?? makeId(), name: nameOf(raw.name, 'Collection'), macroIds: [...new Set(ids)] }
+  return { id: idOf(raw.id) ?? makeId(), name: nameOf(raw.name, tr('Collection')), macroIds: [...new Set(ids)] }
 }
 
 /**
@@ -142,7 +143,7 @@ export const macrosIn = (collection: MacroCollection | undefined, macros: readon
 }
 
 /** "Macro", or "Macro 2" and on when that is taken: the name a new one gets. */
-export const nextMacroName = (macros: readonly Macro[], base = 'Macro'): string => {
+export const nextMacroName = (macros: readonly Macro[], base = tr('Macro')): string => {
   const taken = new Set(macros.map((m) => m.name.toLowerCase()))
   if (!taken.has(base.toLowerCase())) return base
   for (let n = 2; ; n++) if (!taken.has(`${base} ${n}`.toLowerCase())) return `${base} ${n}`

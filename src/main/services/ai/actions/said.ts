@@ -10,6 +10,7 @@
  * question, and once the operator has answered an action's question their
  * answer stands whatever its words (the assistant stops passing `said`).
  */
+import { folded, nameWords } from '@shared/words'
 
 /** "10:30", "10.30am", "10 am", "from 6", "at half ten". */
 const CLOCK = /\b\d{1,2}[:.]\d{2}\s*(?:am|pm)?\b|\b\d{1,2}\s*(?:am|pm|o'?clock)\b|\b(?:at|from|starting)\s+(?:half (?:past )?)?\d{1,2}\b|\bat (?:half|quarter) (?:past |to )?\w+/i
@@ -34,12 +35,6 @@ const clauses = (said: string): string[] =>
     .map((c) => c.trim())
     .filter(Boolean)
 
-const nameWords = (name: string): string[] =>
-  name
-    .toLowerCase()
-    .split(/[^a-z0-9]+/)
-    .filter((w) => w.length > 2)
-
 /**
  * Whether the operator said what goes up when this session starts: in a part
  * of what they said that names it and speaks of a slide or trigger, or in a
@@ -50,7 +45,7 @@ export const saidTrigger = (said: string, session: string): boolean => {
   if (parts.some((p) => NO_TRIGGERS.test(p) && !/\bfor\b/.test(p))) return true
   const words = nameWords(session)
   // "No triggers for worship or announcements" names its sessions after "for".
-  return parts.some((p) => TRIGGER_WORDS.test(p) && words.some((w) => p.includes(w)))
+  return parts.some((p) => TRIGGER_WORDS.test(p) && words.some((w) => folded(p).includes(w)))
 }
 
 /** Whether the operator said where an import goes: a folder or item by name, a new item, or into something. */

@@ -5,6 +5,7 @@
  * 16:9 card and the projector are the same renderer. Shared by the Service and
  * Bible screens, which is why it takes no required props.
  */
+import { tr } from '@shared/i18n'
 import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { flushSync } from 'react-dom'
 import { useShallow } from 'zustand/react/shallow'
@@ -170,7 +171,7 @@ const PreviewPicture = React.memo(function PreviewPicture({ multiview, shown, wi
   )
 })
 
-export const ProgramPanel: React.FC<ProgramPanelProps> = ({ label = 'Program' }) => {
+export const ProgramPanel: React.FC<ProgramPanelProps> = ({ label = tr('Program') }) => {
   const program = useStore((st) => st.program)
   const webGate = useEntitlement('webOutput')
   const displays = useStore((st) => st.displays)
@@ -252,7 +253,7 @@ export const ProgramPanel: React.FC<ProgramPanelProps> = ({ label = 'Program' })
   const activeIndex = displayNumber(displays, program.displayId)
   /** What the dropdown reads: the output being watched, or all of them. */
   const watchingLabel =
-    watching === 'all' ? 'All outputs' : (program.outputs.find((o) => o.id === watching)?.name ?? 'All outputs')
+    watching === 'all' ? tr('All outputs') : (program.outputs.find((o) => o.id === watching)?.name ?? tr('All outputs'))
 
   /*
    * The look the screens are in, and the others one click away, as
@@ -273,7 +274,7 @@ export const ProgramPanel: React.FC<ProgramPanelProps> = ({ label = 'Program' })
       onSelect: () => void window.autosermon['program:applyLook'](l.id).catch(() => undefined)
     })),
     { sep: true },
-    { label: 'Edit looks…', onSelect: () => setSettingsPage('display') }
+    { label: tr('Edit looks…'), onSelect: () => setSettingsPage('display') }
   ]
 
   /*
@@ -300,7 +301,7 @@ export const ProgramPanel: React.FC<ProgramPanelProps> = ({ label = 'Program' })
       const settings = useStore.getState().settings
       if (!settings || !serverNeededBesidesDisplay(settings.network)) await window.autosermon['server:stop']()
       await refreshServer()
-      push('info', 'Web display off.')
+      push('info', tr('Web display off.'))
       return
     }
     try {
@@ -313,14 +314,14 @@ export const ProgramPanel: React.FC<ProgramPanelProps> = ({ label = 'Program' })
        * listening.
        */
       if (!status.running) {
-        push('error', 'The web display could not start. Check the port in Settings → Network.')
+        push('error', tr('The web display could not start. Check the port in Settings → Network.'))
         // Left on, the switch would say the display is up with nothing behind it.
         await patchSettings({ display: { web: { enabled: false } } })
         return
       }
-      push('success', status.displayUrl ? `Web display live at ${status.displayUrl}` : 'Web display on.')
+      push('success', status.displayUrl ? tr('Web display live at {address}', { address: status.displayUrl }) : tr('Web display on.'))
     } catch (err) {
-      push('error', `Could not start the web display. ${err instanceof Error ? err.message : ''}`.trim())
+      push('error', tr('Could not start the web display. {reason}', { reason: err instanceof Error ? err.message : '' }).trim())
       await patchSettings({ display: { web: { enabled: false } } })
     }
   }, [patchSettings, push, refreshServer, webOn, webGate])
@@ -341,9 +342,9 @@ export const ProgramPanel: React.FC<ProgramPanelProps> = ({ label = 'Program' })
     /** The display it is on. A placeholder has none, and is listed under that heading; one whose monitor is unplugged waits for it. */
     const monitorFor = (o: Output): string | undefined => {
       if (o.windowed) return undefined
-      if (o.displayId === null) return 'Auto'
+      if (o.displayId === null) return tr('Auto')
       const index = displays.findIndex((d) => d.id === o.displayId)
-      return index >= 0 ? `Display ${index + 1}` : 'Disconnected'
+      return index >= 0 ? tr('Display {n}', { n: index + 1 }) : tr('Disconnected')
     }
 
     const entry = (o: Output): MenuItemSpec => ({
@@ -352,13 +353,14 @@ export const ProgramPanel: React.FC<ProgramPanelProps> = ({ label = 'Program' })
       checked: watching === o.id,
       onSelect: () => setWatching(o.id),
       toggle: {
-        label: `${o.name} on`,
+        label: tr('{name} on', { name: o.name }),
         on: o.enabled,
         change: async (enabled) => {
           try {
             return (await window.autosermon['program:updateOutput'](o.id, { enabled })).enabled
           } catch (err) {
-            push('error', `Could not turn “${o.name}” ${enabled ? 'on' : 'off'}. ${err instanceof Error ? err.message : ''}`.trim())
+            const values = { name: o.name, reason: err instanceof Error ? err.message : '' }
+            push('error', (enabled ? tr('Could not turn “{name}” on. {reason}', values) : tr('Could not turn “{name}” off. {reason}', values)).trim())
             return !enabled
           }
         }
@@ -369,19 +371,19 @@ export const ProgramPanel: React.FC<ProgramPanelProps> = ({ label = 'Program' })
     const placeholders = program.outputs.filter((o) => o.windowed)
 
     return [
-      { label: 'All outputs', checked: watching === 'all', onSelect: () => setWatching('all') },
+      { label: tr('All outputs'), checked: watching === 'all', onSelect: () => setWatching('all') },
       { sep: true },
-      ...(onMonitors.length ? onMonitors.map(entry) : [{ label: 'No displays detected', disabled: true }]),
+      ...(onMonitors.length ? onMonitors.map(entry) : [{ label: tr('No displays detected'), disabled: true }]),
       ...(placeholders.length
-        ? [{ label: 'Placeholder', header: true } as MenuItemSpec, ...placeholders.map(entry)]
+        ? [{ label: tr('Placeholder'), header: true } as MenuItemSpec, ...placeholders.map(entry)]
         : []),
       { sep: true },
       {
-        label: 'Web display',
+        label: tr('Web display'),
         right: server.running ? String(server.port) : undefined,
         onSelect: () => void toggleWebDisplay(),
         toggle: {
-          label: 'Web display on',
+          label: tr('Web display on'),
           on: webOn,
           change: async () => {
             await toggleWebDisplay()
@@ -390,7 +392,7 @@ export const ProgramPanel: React.FC<ProgramPanelProps> = ({ label = 'Program' })
         }
       },
       { sep: true },
-      { label: 'Output settings…', onSelect: () => setSettingsPage('display') }
+      { label: tr('Output settings…'), onSelect: () => setSettingsPage('display') }
     ]
   }, [
     displays,
@@ -413,32 +415,34 @@ export const ProgramPanel: React.FC<ProgramPanelProps> = ({ label = 'Program' })
    */
   const layers: Array<{
     key: 'audio' | 'messages' | 'props' | 'slide' | 'media' | 'videoInput'
-    name: string
+    /** What its button does, and what it says with nothing on the layer. */
+    clearText: string
+    emptyText: string
     key2: 'clearAudioLayer' | 'clearMessagesLayer' | 'clearPropsLayer' | 'clearSlideLayer' | 'clearMediaLayer' | 'clearVideoInputLayer'
     up: boolean
     clear: () => Promise<void> | void
     icon: React.ReactNode
   }> = [
-    { key: 'audio', name: 'audio', key2: 'clearAudioLayer', up: Boolean(program.audio), clear: clearAudio, icon: <AudioIcon /> },
-    { key: 'messages', name: 'messages', key2: 'clearMessagesLayer', up: Boolean(program.messages?.length), clear: clearMessages, icon: <MessageIcon /> },
-    { key: 'props', name: 'props', key2: 'clearPropsLayer', up: Boolean(program.props?.length), clear: clearProps, icon: <PropsIcon /> },
-    { key: 'slide', name: 'slide', key2: 'clearSlideLayer', up: Boolean(program.content), clear: clearSlide, icon: <SlideIcon /> },
-    { key: 'media', name: 'media', key2: 'clearMediaLayer', up: Boolean(program.media), clear: clearMedia, icon: <MediaIcon /> },
-    { key: 'videoInput', name: 'video input', key2: 'clearVideoInputLayer', up: Boolean(program.videoInput), clear: clearVideoInput, icon: <VideoInputIcon /> }
+    { key: 'audio', clearText: tr('Clear audio'), emptyText: tr('Nothing on audio'), key2: 'clearAudioLayer', up: Boolean(program.audio), clear: clearAudio, icon: <AudioIcon /> },
+    { key: 'messages', clearText: tr('Clear messages'), emptyText: tr('Nothing on messages'), key2: 'clearMessagesLayer', up: Boolean(program.messages?.length), clear: clearMessages, icon: <MessageIcon /> },
+    { key: 'props', clearText: tr('Clear props'), emptyText: tr('Nothing on props'), key2: 'clearPropsLayer', up: Boolean(program.props?.length), clear: clearProps, icon: <PropsIcon /> },
+    { key: 'slide', clearText: tr('Clear slide'), emptyText: tr('Nothing on slide'), key2: 'clearSlideLayer', up: Boolean(program.content), clear: clearSlide, icon: <SlideIcon /> },
+    { key: 'media', clearText: tr('Clear media'), emptyText: tr('Nothing on media'), key2: 'clearMediaLayer', up: Boolean(program.media), clear: clearMedia, icon: <MediaIcon /> },
+    { key: 'videoInput', clearText: tr('Clear video input'), emptyText: tr('Nothing on video input'), key2: 'clearVideoInputLayer', up: Boolean(program.videoInput), clear: clearVideoInput, icon: <VideoInputIcon /> }
   ]
   const titled = (what: string, key: string | undefined): string => (key ? `${what} (${key})` : what)
 
   const previewItems = useCallback((): MenuItemSpec[] => {
     return [
-      { label: 'Clear all', right: hotkey('clearOutput'), onSelect: () => void clearLive() },
+      { label: tr('Clear all'), right: hotkey('clearOutput'), onSelect: () => void clearLive() },
       ...layers.map((l) => ({
-        label: `Clear ${l.name}`,
+        label: l.clearText,
         right: hotkey(l.key2),
         disabled: !l.up,
         onSelect: () => void l.clear()
       })),
       { sep: true },
-      { label: 'Output settings…', onSelect: () => setSettingsPage('display') }
+      { label: tr('Output settings…'), onSelect: () => setSettingsPage('display') }
     ]
   }, [clearLive, hotkey, layers, setSettingsPage])
 
@@ -449,15 +453,15 @@ export const ProgramPanel: React.FC<ProgramPanelProps> = ({ label = 'Program' })
       </div>
 
       {/* Clear all takes everything down, as F1, the LAN API and the phone remote all mean. */}
-      <div className={s.clearStrip} role="toolbar" aria-label="Clear">
+      <div className={s.clearStrip} role="toolbar" aria-label={tr('Clear')}>
         <button
           type="button"
           className={s.clearAll}
-          title={titled('Clear all', hotkey('clearOutput'))}
+          title={titled(tr('Clear all'), hotkey('clearOutput'))}
           onClick={() => void clearLive()}
         >
           <ClearIcon />
-          Clear all
+          {tr('Clear all')}
         </button>
         {layers.map((l) => (
           <button
@@ -467,8 +471,8 @@ export const ProgramPanel: React.FC<ProgramPanelProps> = ({ label = 'Program' })
             data-layer={l.key}
             data-up={l.up || undefined}
             aria-disabled={!l.up}
-            aria-label={`Clear ${l.name}`}
-            title={l.up ? titled(`Clear ${l.name}`, hotkey(l.key2)) : `Nothing on ${l.name}`}
+            aria-label={l.clearText}
+            title={l.up ? titled(l.clearText, hotkey(l.key2)) : l.emptyText}
             onClick={() => {
               if (l.up) void l.clear()
             }}
@@ -502,7 +506,7 @@ export const ProgramPanel: React.FC<ProgramPanelProps> = ({ label = 'Program' })
         {!program.content && !program.media && !program.videoInput && !program.props?.length && !program.messages?.length && !program.blackout &&
           (multiview || !(isStageOutput(shown) || isLiveOutput(shown))) && (
           <div className={s.previewEmpty}>
-            <span className="pretty">Nothing on screen</span>
+            <span className="pretty">{tr('Nothing on screen')}</span>
           </div>
         )}
       </div>
@@ -514,7 +518,7 @@ export const ProgramPanel: React.FC<ProgramPanelProps> = ({ label = 'Program' })
           <button
             type="button"
             className={s.smallBtn}
-            title="Look"
+            title={tr('Look')}
             data-look-switch=""
             onClick={(e) => openUnder(e, lookItems(), 240)}
           >
@@ -524,7 +528,7 @@ export const ProgramPanel: React.FC<ProgramPanelProps> = ({ label = 'Program' })
         <button
           type="button"
           className={s.smallBtn}
-          title="Outputs"
+          title={tr('Outputs')}
           onClick={(e) => openUnder(e, displayItems(), 330)}
         >
           {watchingLabel} ▾

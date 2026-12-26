@@ -11,6 +11,7 @@
  * put a service on, and the button that would do it is the one an operator
  * reaches for by accident.
  */
+import { tr, trx } from '@shared/i18n'
 import React, { useEffect, useRef, useState } from 'react'
 import type { DisplayInfo, Output, OutputRole, Rect, ScreenSplit, ScreenTarget, SlideCanvas, StreamSourceKey } from '@shared/types'
 import { CANVAS } from '@shared/defaults'
@@ -52,7 +53,7 @@ const OutputName: React.FC<{ id: string; name: string; onCommit: (name: string) 
     <input
       className={c.outputName}
       value={value}
-      aria-label={`Name of ${name}`}
+      aria-label={tr('Name of {name}', { name })}
       data-output-name={id}
       onChange={(e) => setDraft(e.target.value)}
       onBlur={commit}
@@ -100,7 +101,7 @@ const OutputBackground: React.FC<{ id: string; name: string; value: string | nul
     <input
       ref={ref}
       type="color"
-      aria-label={`${name} background`}
+      aria-label={tr('{name} background', { name })}
       data-output-background={id}
       value={draft}
       onChange={(e) => setDraft(e.target.value)}
@@ -116,6 +117,9 @@ const OutputBackground: React.FC<{ id: string; name: string; value: string | nul
     />
   )
 }
+
+/** A choice with the screens it is already used by, when there are any. */
+const withScreens = (name: string, screens: string): string => (screens ? tr('{name} — on {screens}', { name, screens }) : name)
 
 const px = (n: number): string => `${n * 100}%`
 
@@ -170,8 +174,8 @@ const CustomPart: React.FC<{ rect: Rect; monitor: SlideCanvas; onChange: (rect: 
     <span className={c.partFields}>
       {field('X', 'x', 0, monitor.width - rect.w)}
       {field('Y', 'y', 0, monitor.height - rect.h)}
-      {field('Width', 'w', SIDE_MIN, monitor.width - rect.x)}
-      {field('Height', 'h', SIDE_MIN, monitor.height - rect.y)}
+      {field(tr('Width'), 'w', SIDE_MIN, monitor.width - rect.x)}
+      {field(tr('Height'), 'h', SIDE_MIN, monitor.height - rect.y)}
     </span>
   )
 }
@@ -205,14 +209,16 @@ const DisplayMap: React.FC<{
           const parts = drivers.some((o) => o.target)
           const driver = parts ? null : (drivers[0] ?? null)
           const color = displayColor(i)
-          const label = `Display ${i + 1}`
+          const label = tr('Display {number}', { number: i + 1 })
+          // The computer's own name for it, unless that is only its number too.
+          const name = `${label}${d.label !== label && d.label !== `Display ${i + 1}` ? ` · ${d.label}` : ''} · ${sizeText(d.size)}`
           return (
             <div
               key={d.id}
               className={c.displayMapScreen}
               data-display={d.id}
               data-display-color={color}
-              title={`${label}${d.label !== label ? ` · ${d.label}` : ''} · ${sizeText(d.size)}${driver ? ' — right-click for options' : ''}`}
+              title={driver ? tr('{name} — right-click for options', { name }) : name}
               style={{
                 left: `${((x - left) / width) * 100}%`,
                 top: `${((y - top) / height) * 100}%`,
@@ -226,10 +232,10 @@ const DisplayMap: React.FC<{
               <span className={c.displayMapNumber} style={{ color }}>
                 {i + 1}
               </span>
-              {!parts && <span className={c.displayMapName}>{driver ? driver.name : 'Not used'}</span>}
+              {!parts && <span className={c.displayMapName}>{driver ? driver.name : tr('Not used')}</span>}
               <span className={c.displayMapRes}>
                 {sizeText(d.size)}
-                {d.operator ? ' · this screen' : d.primary ? ' · primary' : ''}
+                {d.operator ? ` · ${tr('this screen')}` : d.primary ? ` · ${tr('primary')}` : ''}
               </span>
               {parts &&
                 drivers.map((o) => {
@@ -239,7 +245,7 @@ const DisplayMap: React.FC<{
                       key={o.id}
                       className={c.displayMapPart}
                       data-display-part={o.id}
-                      title={`${o.name} · ${sizeText({ width: at.w, height: at.h })} — right-click for options`}
+                      title={tr('{name} — right-click for options', { name: `${o.name} · ${sizeText({ width: at.w, height: at.h })}` })}
                       style={{
                         left: px(at.x / d.size.width),
                         top: px(at.y / d.size.height),
@@ -253,7 +259,7 @@ const DisplayMap: React.FC<{
                     </span>
                   )
                 })}
-              {(parts ? drivers.some((o) => o.enabled) : driver?.enabled) && live && <span className={c.displayMapLive}>LIVE</span>}
+              {(parts ? drivers.some((o) => o.enabled) : driver?.enabled) && live && <span className={c.displayMapLive}>{tr('LIVE')}</span>}
             </div>
           )
         })}
@@ -276,8 +282,8 @@ const SizeRows: React.FC<{
 }> = ({ output: o, display, onPart, onPatch }) => {
   if (o.windowed)
     return (
-      <Row label="Size">
-        <SizeSelect title="Size" value={sizeOf(o)} onChange={(size) => onPatch({ size })} />
+      <Row label={tr('Size')}>
+        <SizeSelect title={tr('Size')} value={sizeOf(o)} onChange={(size) => onPatch({ size })} />
       </Row>
     )
   if (!display) return null
@@ -299,32 +305,32 @@ const SizeRows: React.FC<{
   return (
     <>
       <SelectRow
-        label="Output target"
+        label={tr('Output target')}
         value={target?.split ?? 'full'}
         onChange={choose}
         options={[
-          { value: 'full', label: `Full${target ? onPart(o, display, { split: 'custom', rect: targetRect(null, display.size) }) : ''}` },
+          { value: 'full', label: withScreens(tr('Full'), target ? onPart(o, display, { split: 'custom', rect: targetRect(null, display.size) }) : '') },
           ...SCREEN_SPLITS.map((x) => ({ value: x.split, label: x.label })),
-          { value: 'custom', label: 'Custom' }
+          { value: 'custom', label: tr('Custom') }
         ]}
       />
       {split && (
         <SelectRow
-          label="Alignment"
+          label={tr('Alignment')}
           value={String(part)}
           onChange={(v) => onPatch({ target: { split: split.split, part: Number(v) } })}
           options={split.parts.map((name, i) => ({
             value: String(i),
-            label: `${name}${i === part ? '' : onPart(o, display, { split: split.split, part: i })}`
+            label: withScreens(name, i === part ? '' : onPart(o, display, { split: split.split, part: i }))
           }))}
         />
       )}
       {target?.split === 'custom' && (
-        <Row label="Position">
+        <Row label={tr('Position')}>
           <CustomPart rect={target.rect} monitor={display.size} onChange={(rect) => onPatch({ target: { split: 'custom', rect } })} />
         </Row>
       )}
-      <Row label="Size">
+      <Row label={tr('Size')}>
         <span className={c.sizeText}>{sizeText(sizeOf(o))}</span>
       </Row>
     </>
@@ -337,12 +343,12 @@ const LiveSourceRow: React.FC<{ output: Output; onChange: (source: StreamSourceK
   const value = output.liveSource ?? 'program'
   return (
     <SelectRow
-      label="Source"
+      label={tr('Source')}
       value={value}
       onChange={onChange}
       options={[
         ...sources.map((s) => ({ value: s.key, label: s.long })),
-        ...(sources.some((s) => s.key === value) ? [] : [{ value, label: 'Not available' }])
+        ...(sources.some((s) => s.key === value) ? [] : [{ value, label: tr('Not available') }])
       ]}
     />
   )
@@ -379,7 +385,7 @@ export const OutputsCard: React.FC = () => {
   }
 
   const patch = (id: string, next: Partial<Output>): Promise<void> =>
-    run('Could not change that output.', () => window.autosermon['program:updateOutput'](id, next))
+    run(tr('Could not change that output.'), () => window.autosermon['program:updateOutput'](id, next))
 
   /** The other outputs on a display. */
   const othersOn = (display: DisplayInfo, o: Output | null): Output[] =>
@@ -395,8 +401,7 @@ export const OutputsCard: React.FC = () => {
   }
   /** Who already shows on the part of its monitor an output would take: they give it up. */
   const onPart = (o: Output, display: DisplayInfo, target: ScreenTarget): string => {
-    const names = othersOn(display, o).filter((x) => partsOverlap(x.target, target, display.size)).map((x) => x.name)
-    return names.length ? ` — on ${names.join(', ')}` : ''
+    return othersOn(display, o).filter((x) => partsOverlap(x.target, target, display.size)).map((x) => x.name).join(', ')
   }
 
   /** A screen whose monitor is unplugged: it keeps its settings and waits for it. */
@@ -407,23 +412,23 @@ export const OutputsCard: React.FC = () => {
     ...(isStageOutput(o)
       ? [
           {
-            label: `Edit “${label}” stage layout…`,
+            label: tr('Edit “{name}” stage layout…', { name: label }),
             onSelect: () => openStageEditor(stageLayoutFor(stageLayouts, o)?.id ?? null, o.id)
           },
           { sep: true }
         ]
       : []),
     {
-      label: o.enabled ? 'Turn off' : 'Turn on',
+      label: o.enabled ? tr('Turn off') : tr('Turn on'),
       onSelect: () => void patch(o.id, { enabled: !o.enabled })
     },
     ...(o.windowed || disconnected(o) || shares(o)
       ? [
           { sep: true },
           {
-            label: o.windowed ? 'Remove placeholder' : 'Remove screen',
+            label: o.windowed ? tr('Remove placeholder') : tr('Remove screen'),
             danger: true,
-            onSelect: () => void run('Could not remove that output.', () => window.autosermon['program:removeOutput'](o.id))
+            onSelect: () => void run(tr('Could not remove that output.'), () => window.autosermon['program:removeOutput'](o.id))
           }
         ]
       : [])
@@ -431,7 +436,7 @@ export const OutputsCard: React.FC = () => {
 
   return (
     <Card
-      title="Display"
+      title={tr('Display')}
       actions={
         <>
           {/* ProPresenter's Identify: each monitor shows its number, colour and name, to match the wall to the map. */}
@@ -439,10 +444,10 @@ export const OutputsCard: React.FC = () => {
             size="sm"
             variant="subtle"
             disabled={busy || displays.length === 0}
-            title="Show a number on each monitor"
-            onClick={() => void run('Could not identify the screens.', () => window.autosermon['program:identifyScreens']())}
+            title={tr('Show a number on each monitor')}
+            onClick={() => void run(tr('Could not identify the screens.'), () => window.autosermon['program:identifyScreens']())}
           >
-            Identify
+            {tr('Identify')}
           </Button>
           {/*
             There is no "add screen": a screen is a monitor, and you add one of
@@ -456,27 +461,27 @@ export const OutputsCard: React.FC = () => {
               size="sm"
               disabled={busy}
               onClick={() =>
-                void run('Could not add an output.', () => window.autosermon['program:addOutput']('', roomOn.id))
+                void run(tr('Could not add an output.'), () => window.autosermon['program:addOutput']('', roomOn.id))
               }
             >
-              Add output
+              {tr('Add output')}
             </Button>
           )}
           <Button
             size="sm"
             disabled={busy}
-            title="Add a screen without a monitor"
+            title={tr('Add a screen without a monitor')}
             onClick={() =>
-              void run('Could not add a placeholder.', () =>
+              void run(tr('Could not add a placeholder.'), () =>
                 window.autosermon['program:addOutput'](
-                  `Placeholder ${program.outputs.filter((o) => o.windowed).length + 1}`,
+                  tr('Placeholder {number}', { number: program.outputs.filter((o) => o.windowed).length + 1 }),
                   null,
                   { windowed: true }
                 )
               )
             }
           >
-            Add placeholder
+            {tr('Add placeholder')}
           </Button>
         </>
       }
@@ -509,10 +514,10 @@ export const OutputsCard: React.FC = () => {
             data-output={o.id}
             data-disconnected=""
             onContextMenu={(e) => openAt(e, surfaceMenu(o, o.name))}
-            title={`${o.name} — right-click for options`}
+            title={tr('{name} — right-click for options', { name: o.name })}
           >
             <span className={c.monitorTop}>
-              <Badge>Disconnected</Badge>
+              <Badge>{tr('Disconnected')}</Badge>
               <span />
             </span>
             <ScreenShape size={sizeOf(o)} />
@@ -529,11 +534,11 @@ export const OutputsCard: React.FC = () => {
               className={o.enabled ? `${c.monitor} ${c.monitorOn}` : c.monitor}
               data-output={o.id}
               onContextMenu={(e) => openAt(e, surfaceMenu(o, o.name))}
-              title={`${o.name} — right-click for options`}
+              title={tr('{name} — right-click for options', { name: o.name })}
             >
               <span className={c.monitorTop}>
-                <Badge>Placeholder</Badge>
-                {o.enabled && program.live ? <Badge>Live</Badge> : null}
+                <Badge>{tr('Placeholder')}</Badge>
+                {o.enabled && program.live ? <Badge>{trx('on air', 'Live')}</Badge> : null}
               </span>
               <ScreenShape size={sizeOf(o)} />
               <span className={c.monitorName}>{o.name}</span>
@@ -543,7 +548,7 @@ export const OutputsCard: React.FC = () => {
       </div>
 
       {program.outputs.length === 0 && (
-        <NoteRow>Setting up the first output…</NoteRow>
+        <NoteRow>{tr('Setting up the first output…')}</NoteRow>
       )}
 
       {program.outputs.map((o) => (
@@ -577,26 +582,26 @@ export const OutputsCard: React.FC = () => {
               <Button
                 size="sm"
                 disabled={busy}
-                title={`Remove ${o.name}`}
+                title={tr('Remove {name}', { name: o.name })}
                 onClick={() =>
-                  void run('Could not remove that output.', () =>
+                  void run(tr('Could not remove that output.'), () =>
                     window.autosermon['program:removeOutput'](o.id)
                   )
                 }
               >
-                Remove
+                {tr('Remove')}
               </Button>
             )}
           </div>
 
           <SwitchRow
-            label="Enabled"
+            label={tr('Enabled')}
             checked={o.enabled}
             onChange={(enabled) => void patch(o.id, { enabled })}
           />
 
           <SelectRow
-            label="Display"
+            label={tr('Display')}
             value={o.windowed ? 'window' : o.displayId === null ? 'auto' : String(o.displayId)}
             onChange={(v) =>
               void patch(
@@ -610,8 +615,8 @@ export const OutputsCard: React.FC = () => {
               // "Whichever is free" and "a window I place" are different
               // answers. They shared the value null once, which is how
               // "No output display" turned the projector into a small window.
-              { value: 'auto', label: 'Pick automatically' },
-              { value: 'window', label: 'Movable window' },
+              { value: 'auto', label: tr('Pick automatically') },
+              { value: 'window', label: tr('Movable window') },
               // Every connected monitor, including ones another output is
               // already on: picking it takes it over, the way dragging a
               // screen's settings onto another monitor would.
@@ -620,17 +625,17 @@ export const OutputsCard: React.FC = () => {
                 const others = d.id === o.displayId || freeOn(d, o) ? [] : othersOn(d, o)
                 return {
                   value: String(d.id),
-                  label: `${d.label}${d.primary ? ' (this screen)' : ''}${others.length ? ` — on ${others.map((x) => x.name).join(', ')}` : ''}`
+                  label: withScreens(d.primary ? tr('{name} (this screen)', { name: d.label }) : d.label, others.map((x) => x.name).join(', '))
                 }
               }),
               // An unplugged monitor keeps its output, which waits for it.
               ...(!o.windowed && o.displayId !== null && !displays.some((d) => d.id === o.displayId)
-                ? [{ value: String(o.displayId), label: 'Disconnected' }]
+                ? [{ value: String(o.displayId), label: tr('Disconnected') }]
                 : [])
             ]}
           />
           {!o.windowed && o.displayId === null && displays.length > 0 && (
-            <NoteRow tone="warn">No free display</NoteRow>
+            <NoteRow tone="warn">{tr('No free display')}</NoteRow>
           )}
           <SizeRows
             output={o}
@@ -646,26 +651,26 @@ export const OutputsCard: React.FC = () => {
             switched for the operator: every screen starts as Audience.
           */}
           <SegRow<OutputRole>
-            label="Type"
+            label={tr('Type')}
             value={o.role ?? 'audience'}
             onChange={(role) => void patch(o.id, { role })}
             options={[
-              { value: 'audience', label: 'Audience' },
-              { value: 'stage', label: 'Stage' },
-              { value: 'live', label: 'Live' }
+              { value: 'audience', label: tr('Audience') },
+              { value: 'stage', label: tr('Stage') },
+              { value: 'live', label: trx('page', 'Live') }
             ]}
           />
           {isLiveOutput(o) && <LiveSourceRow output={o} onChange={(liveSource) => void patch(o.id, { liveSource })} />}
 
           {isStageOutput(o) && (
             <SelectRow
-              label="Stage layout"
+              label={tr('Stage layout')}
               value={stageLayoutFor(stageLayouts, o)?.id ?? ''}
               onChange={(stageLayoutId) => void patch(o.id, { stageLayoutId: stageLayoutId || null })}
               options={
                 stageLayouts.length
                   ? stageLayouts.map((l) => ({ value: l.id, label: l.name }))
-                  : [{ value: '', label: 'No stage layouts' }]
+                  : [{ value: '', label: tr('No stage layouts') }]
               }
             />
           )}
@@ -674,7 +679,7 @@ export const OutputsCard: React.FC = () => {
               The screen's own colour, behind everything: a livestream's
               green lives here, so any theme can go on any screen.
             */
-            <Row label="Background">
+            <Row label={tr('Background')}>
               <span style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
                 <OutputBackground
                   id={o.id}
@@ -684,10 +689,10 @@ export const OutputsCard: React.FC = () => {
                 />
                 {o.background ? (
                   <Button size="xs" variant="subtle" onClick={() => void patch(o.id, { background: null })}>
-                    Clear
+                    {tr('Clear')}
                   </Button>
                 ) : (
-                  <span style={{ fontSize: 12, color: 'var(--fg-muted)' }}>Black</span>
+                  <span style={{ fontSize: 12, color: 'var(--fg-muted)' }}>{tr('Black')}</span>
                 )}
               </span>
             </Row>

@@ -6,6 +6,7 @@
  * congregation can see it, dashed when it is up but the output is off or
  * blacked out.
  */
+import { tr } from '@shared/i18n'
 import React, { useMemo, useRef, useState } from 'react'
 import { useShallow } from 'zustand/react/shallow'
 import type { Prop } from '@shared/types'
@@ -15,6 +16,7 @@ import { ConfirmDialog, PromptDialog, cx, useMenu, useToast, type MenuItemSpec }
 import { SlideViewAuto } from '@/components/slide/SlideView'
 import { blankProp, copyProp } from '@/lib/overlays'
 import { overlayMotion } from '@shared/overlay-transition'
+import { folded } from '@shared/words'
 import { useAssetResolver } from './SlideCard'
 import { TransitionButton, type TransitionSample } from './TransitionButton'
 import { isNumberIn, isOneOf, usePref } from './railPrefs'
@@ -62,7 +64,7 @@ const PropTileView: React.FC<PropTileProps> = ({ prop, list, up, live, held, hel
       data-prop-live={live || undefined}
       data-prop-held={held || undefined}
       aria-pressed={up}
-      title={held ? `${prop.name} · hidden while ${heldWhy}` : prop.name}
+      title={held ? `${prop.name} · ${heldWhy}` : prop.name}
       onClick={() => on.toggle(prop)}
       onContextMenu={(e) => on.menu(e, prop)}
     >
@@ -117,15 +119,15 @@ export const PropsTab: React.FC = () => {
   const someMove = useMemo(() => props.some((p) => overlayMotion(p.slide).own), [props])
   // Held rather than live: up, but nobody can see it. The slide grid's rule.
   const onWall = programLive && !programBlackout
-  const heldWhy = programBlackout ? 'blacked out' : 'the audience screens are off'
-  const query = filter.trim().toLowerCase()
-  const shown = query ? props.filter((p) => p.name.toLowerCase().includes(query)) : props
+  const heldWhy = programBlackout ? tr('hidden while blacked out') : tr('hidden while the audience screens are off')
+  const query = folded(filter.trim())
+  const shown = query ? props.filter((p) => folded(p.name).includes(query)) : props
 
   const toggle = async (prop: Prop): Promise<void> => {
     try {
       await window.autosermon['program:toggleProp'](prop.id)
     } catch (err) {
-      push('error', `Could not show “${prop.name}”. ${errorText(err)}`)
+      push('error', tr('Could not show “{name}”. {reason}', { name: prop.name, reason: errorText(err) }))
     }
   }
 
@@ -134,39 +136,39 @@ export const PropsTab: React.FC = () => {
       const saved = await saveProp(blankProp())
       openOverlayEditor('prop', saved.id)
     } catch (err) {
-      push('error', `Could not create a prop. ${errorText(err)}`)
+      push('error', tr('Could not create a prop. {reason}', { reason: errorText(err) }))
     }
   }
 
   const clear = (): void => {
-    void clearProps().catch((err: unknown) => push('error', `Could not clear the props. ${errorText(err)}`))
+    void clearProps().catch((err: unknown) => push('error', tr('Could not clear the props. {reason}', { reason: errorText(err) })))
   }
 
   /** Named as the prop is now: the one the dialog opened on may have been changed since. */
   const rename = (prop: Prop, name: string): void => {
     const latest = props.find((p) => p.id === prop.id) ?? prop
     void saveProp({ ...latest, name }).catch((err: unknown) =>
-      push('error', `Could not rename “${prop.name}”. ${errorText(err)}`)
+      push('error', tr('Could not rename “{name}”. {reason}', { name: prop.name, reason: errorText(err) }))
     )
   }
 
   const remove = (prop: Prop): void => {
     void deleteProp(prop.id).catch((err: unknown) =>
-      push('error', `Could not delete “${prop.name}”. ${errorText(err)}`)
+      push('error', tr('Could not delete “{name}”. {reason}', { name: prop.name, reason: errorText(err) }))
     )
   }
 
   const menuFor = (prop: Prop): MenuItemSpec[] => [
-    { label: up.has(prop.id) ? 'Hide' : 'Show', onSelect: () => void toggle(prop) },
-    { label: 'Edit', onSelect: () => openOverlayEditor('prop', prop.id) },
+    { label: up.has(prop.id) ? tr('Hide') : tr('Show'), onSelect: () => void toggle(prop) },
+    { label: tr('Edit'), onSelect: () => openOverlayEditor('prop', prop.id) },
     {
-      label: 'Duplicate',
+      label: tr('Duplicate'),
       onSelect: () =>
-        void saveProp(copyProp(prop, props)).catch((err: unknown) => push('error', `Could not duplicate. ${errorText(err)}`))
+        void saveProp(copyProp(prop, props)).catch((err: unknown) => push('error', tr('Could not duplicate. {reason}', { reason: errorText(err) })))
     },
-    { label: 'Rename', onSelect: () => setRenaming(prop) },
+    { label: tr('Rename'), onSelect: () => setRenaming(prop) },
     { sep: true },
-    { label: 'Delete', danger: true, onSelect: () => setDeleting(prop) }
+    { label: tr('Delete'), danger: true, onSelect: () => setDeleting(prop) }
   ]
 
   const handlers = useRef<PropHandlers | null>(null)
@@ -205,16 +207,16 @@ export const PropsTab: React.FC = () => {
       <div className={r.toolbar}>
         <input
           className={r.filter}
-          placeholder="Filter"
-          aria-label="Filter props"
+          placeholder={tr('Filter')}
+          aria-label={tr('Filter props')}
           value={filter}
           onChange={(e) => setFilter(e.target.value)}
         />
         <button
           type="button"
           className={cx(r.iconBtn, view === 'grid' && r.iconBtnOn)}
-          title="Grid"
-          aria-label="Grid"
+          title={tr('Grid')}
+          aria-label={tr('Grid')}
           aria-pressed={view === 'grid'}
           onClick={() => setView('grid')}
         >
@@ -223,30 +225,30 @@ export const PropsTab: React.FC = () => {
         <button
           type="button"
           className={cx(r.iconBtn, view === 'list' && r.iconBtnOn)}
-          title="List"
-          aria-label="List"
+          title={tr('List')}
+          aria-label={tr('List')}
           aria-pressed={view === 'list'}
           onClick={() => setView('list')}
         >
           ☰
         </button>
-        <button type="button" className={r.iconBtn} title="New prop" aria-label="New prop" onClick={() => void create()}>
+        <button type="button" className={r.iconBtn} title={tr('New prop')} aria-label={tr('New prop')} onClick={() => void create()}>
           +
         </button>
         <button
           type="button"
           className={r.iconBtn}
-          title="Clear props"
+          title={tr('Clear props')}
           disabled={up.size === 0}
           onClick={clear}
         >
-          Clear
+          {tr('Clear')}
         </button>
       </div>
 
       <div className={r.body}>
         {shown.length === 0 ? (
-          <p className={r.empty}>{props.length === 0 ? 'No props yet' : `No props match “${filter.trim()}”`}</p>
+          <p className={r.empty}>{props.length === 0 ? tr('No props yet') : tr('No props match “{text}”', { text: filter.trim() })}</p>
         ) : view === 'grid' ? (
           <div className={r.grid} style={{ gridTemplateColumns: `repeat(auto-fill, minmax(${size}px, 1fr))` }}>
             {shown.map((prop) => tile(prop, false))}
@@ -260,7 +262,7 @@ export const PropsTab: React.FC = () => {
         <TransitionButton
           layer="props"
           sample={sample}
-          note={someMove ? 'Props with animations use their own' : undefined}
+          note={someMove ? tr('Props with animations use their own') : undefined}
         />
         <span style={{ flex: 1 }} />
         {view === 'grid' && (
@@ -270,8 +272,8 @@ export const PropsTab: React.FC = () => {
             max={260}
             step={10}
             value={size}
-            aria-label="Thumbnail size"
-            title="Thumbnail size"
+            aria-label={tr('Thumbnail size')}
+            title={tr('Thumbnail size')}
             style={{ width: 70 }}
             onChange={(e) => setSize(Number(e.target.value))}
           />
@@ -282,10 +284,10 @@ export const PropsTab: React.FC = () => {
 
       <PromptDialog
         open={renaming !== null}
-        title="Rename prop"
-        label="Name"
+        title={tr('Rename prop')}
+        label={tr('Name')}
         defaultValue={renaming?.name ?? ''}
-        confirmLabel="Rename"
+        confirmLabel={tr('Rename')}
         onSubmit={(name) => {
           const target = renaming
           if (target && name.trim()) rename(target, name.trim())
@@ -294,8 +296,8 @@ export const PropsTab: React.FC = () => {
       />
       <ConfirmDialog
         open={deleting !== null}
-        title={`Delete “${deleting?.name ?? ''}”?`}
-        confirmLabel="Delete"
+        title={tr('Delete “{name}”?', { name: deleting?.name ?? '' })}
+        confirmLabel={tr('Delete')}
         danger
         onConfirm={() => {
           if (deleting) remove(deleting)

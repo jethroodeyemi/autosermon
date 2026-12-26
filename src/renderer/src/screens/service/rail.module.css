@@ -21,17 +21,18 @@
 }
 
 /*
- * Six tabs share the column, edge to edge: a wide one spreads them, and a
- * narrow one shortens their names rather than pushing the last out of sight.
+ * Six tabs share the column, edge to edge: a wide one spreads them, and in
+ * a narrow one, or with longer words, they take a second row.
  */
 .railTabs {
   flex: 1;
   min-width: 0;
   gap: 0;
+  flex-wrap: wrap;
 }
 .railTabs > [role='tab'] {
   flex: 1 1 auto;
-  min-width: 0;
+  max-width: 100%;
   padding: 0 7px;
   white-space: nowrap;
   overflow: hidden;

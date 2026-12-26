@@ -23,8 +23,10 @@
  * within a song, and the only thing that separates its fourth appearance from
  * its first is where the choir already was.
  */
+import { folded, inSyllables, isCommonWord, isLatin, kanaWords, letters, otherScriptWord, paired, pulpitWords, spaced } from '@shared/words'
 import type { Id, ServiceItem, Session, Slide } from '@shared/types'
 import { segmentSings } from '@shared/types'
+import { heardWords, wordsHeard } from './heard-words'
 
 /**
  * What a sung word sounds like, as far as a microphone is concerned.
@@ -41,12 +43,14 @@ import { segmentSings } from '@shared/types'
  * the doubled vowels of "Oshimiri" carry nothing.
  */
 export const soundKey = (raw: string): string => {
-  let s = raw
-    .toLowerCase()
-    .normalize('NFD')
-    .replace(/[̀-ͯ]/g, '')
-    .replace(/[^a-z]/g, '')
+  let s = letters(raw)
   if (!s) return ''
+  // The merging below is of Latin letters. A word in another alphabet is its own key.
+  if (!isLatin(s)) return otherScriptWord(s) ?? s
+  // One syllable with its vowel gone is a consonant or two, and half a line of
+  // Vietnamese was then the same word.
+  if (inSyllables()) return s
+  s = s.replace(/[^a-z]/g, '')
   s = s
     .replace(/ph/g, 'f')
     .replace(/ck/g, 'k')
@@ -99,6 +103,8 @@ interface Indexed {
   words: number
   /** A window laid over two neighbouring slides rather than one slide. */
   spansJoin?: boolean
+  /** Those two. */
+  slides?: [Indexed, Indexed]
 }
 
 export interface SongMatch {
@@ -199,25 +205,23 @@ const FILLER = new Set([
 
 /** Lyric text reduced to the phonetic keys worth matching on. */
 export const lyricKeys = (text: string): string[] => {
-  const words = text
-    .toLowerCase()
-    // A parenthesis on a lyric sheet is a note to the singers — a translation,
-    // "(2x)", a cue — and never a word anybody sings.
-    .replace(/\([^)]*\)/g, ' ')
-    // Yoruba and Igbo lyrics are written with tone marks that the recogniser
-    // will never produce; stripping them from both sides is what lets the two
-    // meet.
-    .normalize('NFD')
-    .replace(/[̀-ͯ]/g, '')
+  // Accents and tone marks go on both sides: the recogniser does not write
+  // the ones a Yoruba or Igbo sheet is printed with.
+  const words = folded(
+    spaced(kanaWords(text))
+      // A parenthesis on a lyric sheet is a note to the singers — a translation,
+      // "(2x)", a cue — and never a word anybody sings.
+      .replace(/\([^)]*\)/g, ' ')
+  )
     .replace(/[^\p{L}\p{N}\s']/gu, ' ')
     .split(/\s+/)
     .filter(Boolean)
 
   const keys: string[] = []
-  for (const word of words) {
+  for (const word of paired(words)) {
     // A repeat mark is an instruction, not a lyric.
     if (/^\d+x?$/.test(word)) continue
-    if (FILLER.has(word)) continue
+    if (FILLER.has(word) || isCommonWord(word)) continue
     const key = soundKey(word)
     if (key.length >= 2) keys.push(key)
   }
@@ -254,10 +258,22 @@ const gramsOf = (keys: string[]): Set<string> => {
   return out
 }
 
+let pulpitFrom: ReadonlySet<string> | null = null
+let servicePulpit: ReadonlySet<string> = new Set()
+/** PULPIT_KEYS, and the same words in the language the service is in. */
+const isPulpitKey = (key: string): boolean => {
+  const now = pulpitWords()
+  if (now !== pulpitFrom) {
+    pulpitFrom = now
+    servicePulpit = new Set([...now].map(soundKey))
+  }
+  return PULPIT_KEYS.has(key) || servicePulpit.has(key)
+}
+
 /** Whether a bigram is two of the pulpit's words. */
 const stockPair = (gram: string): boolean => {
   const [a, b] = gram.split(PAIR)
-  return PULPIT_KEYS.has(a) && PULPIT_KEYS.has(b)
+  return isPulpitKey(a) && isPulpitKey(b)
 }
 
 /** A slide's words; none for a disabled one, so nothing sung takes the screens to it. */
@@ -268,6 +284,23 @@ const slideText = (slide: Slide): string =>
         .map((layer) => (layer.kind === 'text' ? layer.text : ''))
         .filter(Boolean)
         .join('\n')
+
+/**
+ * Of two neighbouring slides heard as one stretch, the one being sung: the
+ * second, once two of the three newest words are its own.
+ *
+ * Not in English, where the slide inside a song is chosen word by word
+ * (song-follower.ts). Chinese, Japanese, Korean and Vietnamese are heard
+ * without the second each word was sung in, and there this is what chooses it:
+ * on 300 of the library's songs with a third of the words lost, the slide named
+ * at the end of a line was the one being sung 27% of the time, and 53% this way.
+ */
+const beingSung = ([first, second]: [Indexed, Indexed], keys: string[]): Indexed => {
+  if (!heardWords()) return first
+  const newest = keys.slice(-3)
+  const own = (slide: Indexed): number => newest.filter((key) => slide.grams.has(key)).length
+  return own(second) >= 2 && own(second) > own(first) ? second : first
+}
 
 /**
  * How much of a heard line is read at once, in lyric words.
@@ -352,7 +385,8 @@ export class SongIndex {
         keys,
         grams: gramsOf(keys),
         words: keys.length,
-        spansJoin: true
+        spansJoin: true,
+        slides: [before, here]
       })
     }
 
@@ -639,8 +673,8 @@ export class SongIndex {
     const confidence = Math.round(Math.min(1, best.score) * 100)
     const margin = Math.round(Math.min(1, best.score - runnerUp) * 100)
     return {
-      itemId: best.slide.itemId,
-      slideIndex: best.slide.slideIndex,
+      itemId: chosen.itemId,
+      slideIndex: (chosen.slides ? beingSung(chosen.slides, keys) : chosen).slideIndex,
       confidence,
       margin,
       pairs: best.pairs,
@@ -1347,8 +1381,7 @@ export const TALK_WORDS = 70
 export const talkedEntry = (runs: Set<string>, line: string, heard: string, voicedShare?: number): boolean => {
   const keys = lyricKeys(line)
   for (let i = 0; i + 3 <= keys.length; i += 1) if (runs.has(keys.slice(i, i + 3).join(' '))) return false
-  const words = heard.split(/\s+/).filter(Boolean).length
-  return words > TALK_WORDS || (voicedShare !== undefined && voicedShare < SWITCH_VOICED_SHARE)
+  return wordsHeard(heard) > TALK_WORDS || (voicedShare !== undefined && voicedShare < SWITCH_VOICED_SHARE)
 }
 
 /**
@@ -1445,8 +1478,10 @@ export const hookHeld = (
  * A leader handing a song to the room: "Choir, please help us with this song",
  * "let's sing", "sing it with me".
  */
-export const SONG_ANNOUNCED =
+const SONG_ANNOUNCED =
   /\b(?:help us with (?:this|the|that) song|let'?s (?:all )?sing|let us (?:all )?sing|sing (?:it )?with me|sing along|sing this song|lift up (?:a|this) song)\b/i
+/** Whether a line hands a song to the room, in the language of the service. */
+export const announcesSong = (text: string): boolean => heardWords()?.song(text) ?? SONG_ANNOUNCED.test(text)
 /** How long after such a line `announcedEntry` stays open. */
 export const ANNOUNCED_MS = 30_000
 
