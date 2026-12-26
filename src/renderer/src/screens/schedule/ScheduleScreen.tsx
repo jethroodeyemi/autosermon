@@ -7,6 +7,7 @@
  * comes next) is the main process's (main/services/timer.ts), whichever
  * screen is open.
  */
+import { tr, trn } from '@shared/i18n'
 import React, { useCallback, useMemo, useState } from 'react'
 import type { Id, OverrunPolicy, Schedule, Session, TimerState } from '@shared/types'
 import { SCHEDULE_VERSION } from '@shared/types'
@@ -51,7 +52,7 @@ const errText = (err: unknown): string => (err instanceof Error ? err.message : 
 const imageName = (path: string): string => {
   const file = path.split(/[\\/]/).pop() ?? ''
   const words = file.replace(/\.[^.]*$/, '').replace(/[-_]+/g, ' ').replace(/\s+/g, ' ').trim()
-  return words || 'Imported schedule'
+  return words || tr('Imported schedule')
 }
 
 /* --------------------------------------------------------- sub-views */
@@ -90,19 +91,19 @@ const TemplatesModal: React.FC<{
     open={open}
     onClose={onClose}
     width={560}
-    title="Schedules"
+    title={tr('Schedules')}
     footer={
       <>
-        <Button onClick={onSaveCurrent}>Save current as template</Button>
+        <Button onClick={onSaveCurrent}>{tr('Save current as template')}</Button>
         <Button variant="primary" onClick={onClose}>
-          Done
+          {tr('Done')}
         </Button>
       </>
     }
   >
     {schedules.length === 0 ? (
       <Empty dashed>
-        <span>No saved schedules</span>
+        <span>{tr('No saved schedules')}</span>
       </Empty>
     ) : (
       schedules.map((s) => (
@@ -111,23 +112,25 @@ const TemplatesModal: React.FC<{
             <div className={css.tplName}>
               {s.name}
               {s.id === activeId && (
-                <span style={{ color: 'var(--success)', fontSize: 11, marginLeft: 8 }}>· loaded</span>
+                <span style={{ color: 'var(--success)', fontSize: 11, marginLeft: 8 }}>{tr('· loaded')}</span>
               )}
             </div>
             <div className={css.tplMeta}>
-              {s.sessions.length} session{s.sessions.length === 1 ? '' : 's'} ·{' '}
-              {minutes(s.sessions.reduce((n, x) => n + x.duration, 0))} · updated {relativeDate(s.updatedAt)}
+              {trn(s.sessions.length, '{n} session · {duration} · updated {date}', '{n} sessions · {duration} · updated {date}', {
+                duration: minutes(s.sessions.reduce((n, x) => n + x.duration, 0)),
+                date: relativeDate(s.updatedAt)
+              })}
             </div>
           </div>
           <Button size="sm" onClick={() => onLoad(s)}>
-            Load
+            {tr('Load')}
           </Button>
           <Button
             size="sm"
             icon
             variant="subtle"
-            title={`Delete ${s.name}`}
-            aria-label={`Delete ${s.name}`}
+            title={tr('Delete {name}', { name: s.name })}
+            aria-label={tr('Delete {name}', { name: s.name })}
             onClick={() => onDelete(s)}
           >
             ×
@@ -173,7 +176,7 @@ export const ScheduleScreen: React.FC = () => {
     <K extends ScheduleOption>(key: K, value: TimerState[K]): void => {
       void api['timer:set']({ [key]: value })
         .then(() => refreshTimer())
-        .catch((err: unknown) => push('error', `Could not change the schedule’s setting. ${errText(err)}`))
+        .catch((err: unknown) => push('error', tr('Could not change the schedule’s setting. {reason}', { reason: errText(err) })))
     },
     [api, refreshTimer, push]
   )
@@ -213,7 +216,7 @@ export const ScheduleScreen: React.FC = () => {
       const base: Schedule =
         schedule ?? {
           id: makeId(),
-          name: 'Service schedule',
+          name: tr('Service schedule'),
           sessions: [],
           createdAt: Date.now(),
           updatedAt: Date.now(),
@@ -222,7 +225,7 @@ export const ScheduleScreen: React.FC = () => {
       try {
         await saveSchedule({ ...base, ...changes, updatedAt: Date.now() })
       } catch (err) {
-        push('error', `The schedule could not be saved. ${errText(err)}`)
+        push('error', tr('The schedule could not be saved. {reason}', { reason: errText(err) }))
       }
     },
     [schedule, saveSchedule, push]
@@ -248,7 +251,7 @@ export const ScheduleScreen: React.FC = () => {
       try {
         await api['timer:startSession'](s.id)
       } catch (err) {
-        push('error', `Could not start “${s.name}”. ${errText(err)}`)
+        push('error', tr('Could not start “{name}”. {reason}', { name: s.name, reason: errText(err) }))
         return
       }
       await refreshTimer()
@@ -262,18 +265,18 @@ export const ScheduleScreen: React.FC = () => {
     try {
       // The main process clears the flags and saves them back to the library.
       await api['timer:resetTriggers']()
-      push('success', 'Slide triggers reset.')
+      push('success', tr('Slide triggers reset.'))
     } catch (err) {
-      push('error', `Could not re-arm triggers. ${errText(err)}`)
+      push('error', tr('Could not re-arm triggers. {reason}', { reason: errText(err) }))
     }
   }
 
   const loadSchedule = async (sch: Schedule): Promise<void> => {
     try {
       await saveSchedule(sch)
-      push('success', `Loaded “${sch.name}”.`)
+      push('success', tr('Loaded “{name}”.', { name: sch.name }))
     } catch (err) {
-      push('error', `Could not load that schedule. ${errText(err)}`)
+      push('error', tr('Could not load that schedule. {reason}', { reason: errText(err) }))
     }
   }
 
@@ -285,12 +288,12 @@ export const ScheduleScreen: React.FC = () => {
    * of service it held was gone, and the new one could not be named at all.
    */
   const startNewSchedule = async (name: string): Promise<void> => {
-    const named = name.trim() || 'New schedule'
+    const named = name.trim() || tr('New schedule')
     try {
       await saveSchedule({ id: makeId(), name: named, sessions: [], createdAt: Date.now(), updatedAt: Date.now(), version: SCHEDULE_VERSION })
-      push('success', `Started “${named}”.`)
+      push('success', tr('Started “{name}”.', { name: named }))
     } catch (err) {
-      push('error', `Could not start a new schedule. ${errText(err)}`)
+      push('error', tr('Could not start a new schedule. {reason}', { reason: errText(err) }))
     }
   }
 
@@ -306,8 +309,8 @@ export const ScheduleScreen: React.FC = () => {
     try {
       const picked = await api['doc:openDialog'](
         [
-          { name: 'AutoSermon schedule', extensions: SCHEDULE_FILE_EXTENSIONS },
-          { name: 'All files', extensions: ['*'] }
+          { name: tr('AutoSermon schedule'), extensions: SCHEDULE_FILE_EXTENSIONS },
+          { name: tr('All files'), extensions: ['*'] }
         ],
         false
       )
@@ -315,7 +318,7 @@ export const ScheduleScreen: React.FC = () => {
 
       const result = await api['doc:import'](picked.paths)
       if (!result.ok) {
-        push('error', result.error ?? 'That file could not be read as a schedule.')
+        push('error', result.error ?? tr('That file could not be read as a schedule.'))
         return
       }
       // What an import can add, and only the items it made: main's own event brings anything else it touched.
@@ -326,9 +329,9 @@ export const ScheduleScreen: React.FC = () => {
         await loadSchedule(made)
         return
       }
-      push('warn', 'That file contains no schedule.')
+      push('warn', tr('That file contains no schedule.'))
     } catch (err) {
-      push('error', `Could not import that file. ${errText(err)}`)
+      push('error', tr('Could not import that file. {reason}', { reason: errText(err) }))
     }
   }
 
@@ -343,7 +346,7 @@ export const ScheduleScreen: React.FC = () => {
     }
     try {
       const picked = await api['doc:openDialog'](
-        [{ name: 'Image', extensions: ['png', 'jpg', 'jpeg', 'webp', 'gif'] }],
+        [{ name: tr('Image'), extensions: ['png', 'jpg', 'jpeg', 'webp', 'gif'] }],
         false
       )
       if (picked.canceled || !picked.paths[0]) return
@@ -354,13 +357,13 @@ export const ScheduleScreen: React.FC = () => {
         // The AI service has already toasted the real reason — a file that is
         // not an image, an unreachable provider — so this stays neutral rather
         // than contradicting it with "could not be read from that image".
-        push('warn', 'No sessions were added.')
+        push('warn', tr('No sessions were added.'))
         return
       }
       // Shown for a yes before anything is saved: a photograph is easy to misread.
       setImageRead({ sessions: built, name: freeName(imageName(picked.paths[0])) })
     } catch (err) {
-      push('error', `Could not read that image. ${errText(err)}`)
+      push('error', tr('Could not read that image. {reason}', { reason: errText(err) }))
     } finally {
       setImporting(false)
     }
@@ -397,12 +400,12 @@ export const ScheduleScreen: React.FC = () => {
     try {
       const found = await api['server:scan']()
       if (found.length === 0) {
-        push('warn', 'No other AutoSermon computers found on this network.')
+        push('warn', tr('No other AutoSermon computers found on this network.'))
         return
       }
       setNetworkPeers(found)
     } catch (err) {
-      push('error', `Could not scan the network. ${errText(err)}`)
+      push('error', tr('Could not scan the network. {reason}', { reason: errText(err) }))
     } finally {
       setImporting(false)
     }
@@ -428,14 +431,14 @@ export const ScheduleScreen: React.FC = () => {
       }
       const theirs = answer.schedule
       if (!theirs || theirs.sessions.length === 0) {
-        push('warn', `${peer.name} has no schedule loaded.`)
+        push('warn', tr('{computer} has no schedule loaded.', { computer: peer.name }))
         return
       }
       const taken = schedules.some((sch) => sch.id === theirs.id)
       await saveSchedule({ ...theirs, id: taken ? makeId() : theirs.id, updatedAt: Date.now() })
-      push('success', `Loaded “${theirs.name}” from ${peer.name}.`)
+      push('success', tr('Loaded “{name}” from {computer}.', { name: theirs.name, computer: peer.name }))
     } catch (err) {
-      push('error', `Could not read the schedule from ${peer.name}. ${errText(err)}`)
+      push('error', tr('Could not read the schedule from {computer}. {reason}', { computer: peer.name, reason: errText(err) }))
     } finally {
       setImporting(false)
     }
@@ -448,7 +451,7 @@ export const ScheduleScreen: React.FC = () => {
       // The library names the file, shows the save dialog and reports the result.
       await api['doc:export']('schedule', [schedule.id])
     } catch (err) {
-      push('error', `Could not export the schedule. ${errText(err)}`)
+      push('error', tr('Could not export the schedule. {reason}', { reason: errText(err) }))
     }
   }
 
@@ -470,9 +473,9 @@ export const ScheduleScreen: React.FC = () => {
        */
       await api['library:saveSchedule'](copy)
       await refreshLibrary(['schedules'])
-      push('success', `Saved “${name}” as a template.`)
+      push('success', tr('Saved “{name}” as a template.', { name }))
     } catch (err) {
-      push('error', `Could not save the template. ${errText(err)}`)
+      push('error', tr('Could not save the template. {reason}', { reason: errText(err) }))
     }
   }
 
@@ -490,7 +493,7 @@ export const ScheduleScreen: React.FC = () => {
       if (schedule?.id === sch.id) {
         await api['timer:setSchedule']({
           id: makeId(),
-          name: 'Service schedule',
+          name: tr('Service schedule'),
           sessions: [],
           createdAt: Date.now(),
           updatedAt: Date.now(),
@@ -500,9 +503,9 @@ export const ScheduleScreen: React.FC = () => {
         useStore.setState({ schedule: null })
       }
       await refreshLibrary(['schedules', 'trash'])
-      push('success', `Deleted “${sch.name}”.`)
+      push('success', tr('Deleted “{name}”.', { name: sch.name }))
     } catch (err) {
-      push('error', `Could not delete that schedule. ${errText(err)}`)
+      push('error', tr('Could not delete that schedule. {reason}', { reason: errText(err) }))
     }
   }
 
@@ -538,14 +541,14 @@ export const ScheduleScreen: React.FC = () => {
           onSelect: () => void loadSchedule(sch)
         })),
         ...(schedules.length ? [{ sep: true }] : []),
-        { label: 'New schedule…', onSelect: () => setNewScheduleOpen(true) },
-        { label: 'From file…', onSelect: () => void scheduleFromFile() },
-        { label: 'From image (AI)…', disabled: importing, onSelect: () => void scheduleFromImage() },
-        { label: 'From network…', disabled: importing, onSelect: () => void scheduleFromNetwork() },
+        { label: tr('New schedule…'), onSelect: () => setNewScheduleOpen(true) },
+        { label: tr('From file…'), onSelect: () => void scheduleFromFile() },
+        { label: tr('From image (AI)…'), disabled: importing, onSelect: () => void scheduleFromImage() },
+        { label: tr('From network…'), disabled: importing, onSelect: () => void scheduleFromNetwork() },
         { sep: true },
-        { label: 'Rename…', disabled: !schedule, onSelect: () => setRenameOpen(true) },
-        { label: 'Save as template…', disabled: !schedule, onSelect: () => setTemplateNameOpen(true) },
-        { label: 'Export…', disabled: !schedule || sessions.length === 0, onSelect: () => void exportSchedule() },
+        { label: tr('Rename…'), disabled: !schedule, onSelect: () => setRenameOpen(true) },
+        { label: tr('Save as template…'), disabled: !schedule, onSelect: () => setTemplateNameOpen(true) },
+        { label: tr('Export…'), disabled: !schedule || sessions.length === 0, onSelect: () => void exportSchedule() },
         /*
          * Deleting is not on the row that loads.
          *
@@ -555,7 +558,7 @@ export const ScheduleScreen: React.FC = () => {
          * Load and a Delete beside each.
          */
         { sep: true },
-        { label: 'Manage schedules…', disabled: schedules.length === 0, onSelect: () => setTemplatesOpen(true) }
+        { label: tr('Manage schedules…'), disabled: schedules.length === 0, onSelect: () => setTemplatesOpen(true) }
       ],
       250
     )
@@ -573,7 +576,7 @@ export const ScheduleScreen: React.FC = () => {
           onSelect: () => void persist({ timerId: t.id === SESSION_TIMER_ID ? undefined : t.id })
         })),
         ...(timers.length ? [{ sep: true }] : []),
-        { label: 'None', checked: schedule?.timerId === null, onSelect: () => void persist({ timerId: null }) }
+        { label: tr('None'), checked: schedule?.timerId === null, onSelect: () => void persist({ timerId: null }) }
       ],
       200
     )
@@ -585,7 +588,7 @@ export const ScheduleScreen: React.FC = () => {
         open={networkPeers !== null}
         onClose={() => setNetworkPeers(null)}
         width={460}
-        title="Load from another computer"
+        title={tr('Load from another computer')}
       >
         <div style={{ display: 'flex', flexDirection: 'column', gap: 6, padding: 4 }}>
           {(networkPeers ?? []).map((peer) => (
@@ -634,39 +637,39 @@ export const ScheduleScreen: React.FC = () => {
       />
       <PromptDialog
         open={newScheduleOpen}
-        title="New schedule"
-        label="Schedule name"
-        defaultValue="New schedule"
-        placeholder="Sunday morning"
-        confirmLabel="Create"
+        title={tr('New schedule')}
+        label={tr('Schedule name')}
+        defaultValue={tr('New schedule')}
+        placeholder={tr('Sunday morning')}
+        confirmLabel={tr('Create')}
         onClose={() => setNewScheduleOpen(false)}
         onSubmit={(name) => void startNewSchedule(name)}
       />
       <PromptDialog
         open={renameOpen}
-        title="Rename schedule"
-        label="Schedule name"
+        title={tr('Rename schedule')}
+        label={tr('Schedule name')}
         defaultValue={schedule?.name ?? ''}
-        placeholder="Sunday morning"
-        confirmLabel="Rename"
+        placeholder={tr('Sunday morning')}
+        confirmLabel={tr('Rename')}
         onClose={() => setRenameOpen(false)}
         onSubmit={(name) => void renameSchedule(name)}
       />
       <PromptDialog
         open={templateNameOpen}
-        title="Save schedule template"
-        label="Template name"
-        defaultValue={schedule ? `${schedule.name} template` : 'Service schedule'}
-        placeholder="Sunday morning"
-        confirmLabel="Save template"
+        title={tr('Save schedule template')}
+        label={tr('Template name')}
+        defaultValue={schedule ? tr('{name} template', { name: schedule.name }) : tr('Service schedule')}
+        placeholder={tr('Sunday morning')}
+        confirmLabel={tr('Save template')}
         onClose={() => setTemplateNameOpen(false)}
         onSubmit={(name) => void saveTemplate(name)}
       />
       <ConfirmDialog
         open={pendingDelete !== null}
-        title={`Delete “${pendingDelete?.name ?? ''}”?`}
+        title={tr('Delete “{name}”?', { name: pendingDelete?.name ?? '' })}
         danger
-        confirmLabel="Delete"
+        confirmLabel={tr('Delete')}
         onClose={() => setPendingDelete(null)}
         onConfirm={() => {
           if (pendingDelete) void persist({ sessions: sessions.filter((x) => x.id !== pendingDelete.id) })
@@ -674,12 +677,12 @@ export const ScheduleScreen: React.FC = () => {
       />
       <ConfirmDialog
         open={pendingDeleteSchedule !== null}
-        title={`Delete “${pendingDeleteSchedule?.schedule.name ?? ''}”?`}
+        title={tr('Delete “{name}”?', { name: pendingDeleteSchedule?.schedule.name ?? '' })}
         danger
-        confirmLabel="Delete"
+        confirmLabel={tr('Delete')}
         message={
           pendingDeleteSchedule?.schedule.id === schedule?.id
-            ? 'Currently loaded'
+            ? tr('Currently loaded')
             : null
         }
         onClose={() => setPendingDeleteSchedule(null)}
@@ -697,21 +700,21 @@ export const ScheduleScreen: React.FC = () => {
     <main className={css.screen} data-screen-label="Schedule">
       <div className={css.header}>
         <span className={css.title}>
-          Schedule
+          {tr('Schedule')}
           {/* Which schedule is loaded, and a click renames it. */}
           {schedule && (
-            <button type="button" className={css.scheduleName} title="Rename schedule" onClick={() => setRenameOpen(true)}>
+            <button type="button" className={css.scheduleName} title={tr('Rename schedule')} onClick={() => setRenameOpen(true)}>
               {schedule.name}
             </button>
           )}
         </span>
         {schedule && (
           <button type="button" className={css.hBtn} aria-haspopup="menu" onClick={timerMenu}>
-            Timer: {timer?.name ?? (schedule.timerId === null ? 'None' : 'Not available')} ▾
+            {tr('Timer: {name}', { name: timer?.name ?? (schedule.timerId === null ? tr('None') : tr('Not available')) })} ▾
           </button>
         )}
         <button type="button" className={css.hBtn} aria-haspopup="menu" onClick={scheduleMenu}>
-          Schedules ▾
+          {tr('Schedules ▾')}
         </button>
       </div>
 
@@ -720,7 +723,7 @@ export const ScheduleScreen: React.FC = () => {
           {sessions.length === 0 ? (
             <div className={css.emptyWrap}>
               <Empty dashed>
-                <span style={{ color: 'var(--fg-muted)' }}>No sessions yet</span>
+                <span style={{ color: 'var(--fg-muted)' }}>{tr('No sessions yet')}</span>
               </Empty>
             </div>
           ) : (
@@ -753,14 +756,14 @@ export const ScheduleScreen: React.FC = () => {
                 setDialogOpen(true)
               }}
             >
-              + Add session
+              {tr('+ Add session')}
             </button>
             <button
               type="button"
               className={css.tableBtnMuted}
               onClick={() => void resetTriggers()}
             >
-              Reset triggers
+              {tr('Reset triggers')}
             </button>
           </div>
         </div>
@@ -770,35 +773,35 @@ export const ScheduleScreen: React.FC = () => {
 
       <div className={css.footer}>
         <OptionToggle
-          label="Auto play"
-          title="Start the next session when this one ends"
+          label={tr('Auto play')}
+          title={tr('Start the next session when this one ends')}
           checked={running.autoPlay}
           onChange={(v) => setOption('autoPlay', v)}
         />
         <OptionToggle
-          label="Use durations"
-          title="Time sessions by duration, not start time"
+          label={tr('Use durations')}
+          title={tr('Time sessions by duration, not start time')}
           checked={running.useDurations}
           onChange={(v) => setOption('useDurations', v)}
         />
         <OptionToggle
-          label="Trigger once"
-          title="Slide triggers run only once"
+          label={tr('Trigger once')}
+          title={tr('Slide triggers run only once')}
           checked={running.triggerOnce}
           onChange={(v) => setOption('triggerOnce', v)}
         />
         <div style={{ flex: 1 }} />
-        <span>Dynamic adjustment</span>
+        <span>{tr('Dynamic adjustment')}</span>
         <Select
-          title="When a session starts late or overruns"
-          aria-label="Dynamic adjustment"
+          title={tr('When a session starts late or overruns')}
+          aria-label={tr('Dynamic adjustment')}
           style={{ height: 28 }}
           value={running.overrunPolicy}
           onChange={(e) => setOption('overrunPolicy', e.target.value as OverrunPolicy)}
           options={[
-            { value: 'none', label: 'No adjustment' },
-            { value: 'compress', label: 'Compress remaining' },
-            { value: 'shift', label: 'Shift all' }
+            { value: 'none', label: tr('No adjustment') },
+            { value: 'compress', label: tr('Compress remaining') },
+            { value: 'shift', label: tr('Shift all') }
           ]}
         />
       </div>

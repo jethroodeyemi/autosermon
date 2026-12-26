@@ -4,6 +4,7 @@
  * Monitors are the real Electron display list, and the web display really starts
  * and stops the local server.
  */
+import { tr, trx } from '@shared/i18n'
 import React, { useState } from 'react'
 import type { DisplayInfo } from '@shared/types'
 import { serverNeededBesidesDisplay } from '@shared/web-display'
@@ -68,21 +69,21 @@ const ScreensTab: React.FC = () => {
         long scroll past things that look like the end of the page — which is
         where this was, and it may as well not have existed.
       */}
-      <Card title="Output">
+      <Card title={tr('Output')}>
         <SwitchRow
-          label="Screens on at launch"
+          label={tr('Screens on at launch')}
           checked={settings.display.outputOnLaunch !== false}
           onChange={(outputOnLaunch) => void patchSettings({ display: { outputOnLaunch } })}
         />
       </Card>
-      <Card title="Automatic slides">
+      <Card title={tr('Automatic slides')}>
         <NumberRow
-          label="Clear after"
-          desc="0 is off"
+          label={tr('Clear after')}
+          desc={tr('0 is off')}
           value={seconds}
           min={0}
           max={3600}
-          right={<span style={{ color: 'var(--fg-muted)', fontSize: 12 }}>{seconds > 0 ? 'seconds' : 'off'}</span>}
+          right={<span style={{ color: 'var(--fg-muted)', fontSize: 12 }}>{seconds > 0 ? tr('seconds') : tr('off')}</span>}
           onCommit={(autoClearSeconds) => void patchSettings({ display: { autoClearSeconds } })}
         />
       </Card>
@@ -92,14 +93,14 @@ const ScreensTab: React.FC = () => {
         computer that struggles with 1080p. Huge pictures show from a lighter
         copy too, and Original turns both off.
       */}
-      <Card title="Video">
+      <Card title={tr('Video')}>
         <SelectRow
-          label="Playback size"
+          label={tr('Playback size')}
           value={settings.display.videoPlayback ?? 'auto'}
           options={[
             { value: 'auto', label: '1080p' },
-            { value: '720', label: '720p (slower computers)' },
-            { value: 'original', label: 'Original' }
+            { value: '720', label: tr('720p (slower computers)') },
+            { value: 'original', label: tr('Original') }
           ]}
           onChange={(v) => void patchSettings({ display: { videoPlayback: v as 'auto' | '720' | 'original' } })}
         />
@@ -130,22 +131,22 @@ const DefaultThemeCard: React.FC = () => {
   const d = settings.display
 
   return (
-    <Card title="Default themes" desc="For screens without their own">
-      <Row label="Scripture">
+    <Card title={tr('Default themes')} desc={tr('For screens without their own')}>
+      <Row label={tr('Scripture')}>
         <ThemeSelect
           value={scriptureThemeOf(themes, d.scriptureLayoutId).id}
           all
-          aria-label="Default scripture theme"
+          aria-label={tr('Default scripture theme')}
           data-default-theme="scripture"
           style={{ width: 220 }}
           onChange={(scriptureLayoutId) => void patchSettings({ display: { scriptureLayoutId } })}
         />
       </Row>
-      <Row label="AI notes">
+      <Row label={tr('AI notes')}>
         <ThemeSelect
           value={notesThemeOf(themes, d.notesLayoutId).id}
           all
-          aria-label="Default AI notes theme"
+          aria-label={tr('Default AI notes theme')}
           data-default-theme="notes"
           style={{ width: 220 }}
           onChange={(notesLayoutId) => void patchSettings({ display: { notesLayoutId } })}
@@ -194,21 +195,22 @@ const WebTab: React.FC = () => {
         await refreshServer()
         // A refused port comes back as running:false rather than as a throw.
         if (!now.running) {
-          push('error', 'The local server could not start; check the port in Settings → Network.')
+          push('error', tr('The local server could not start; check the port in Settings → Network.'))
           await patchSettings({ display: { web: { enabled: false } } })
           return
         }
-        push('success', 'Web display started.')
+        push('success', tr('Web display started.'))
       } else if (serverStillNeeded) {
         await refreshServer()
-        push('info', 'Web display stopped.')
+        push('info', tr('Web display stopped.'))
       } else {
         await window.autosermon['server:stop']()
         await refreshServer()
-        push('info', 'Local server stopped.')
+        push('info', tr('Local server stopped.'))
       }
     } catch (err) {
-      push('error', `Could not ${enabled ? 'start' : 'stop'} the server. ${err instanceof Error ? err.message : String(err)}`)
+      const reason = err instanceof Error ? err.message : String(err)
+      push('error', enabled ? tr('Could not start the server. {reason}', { reason }) : tr('Could not stop the server. {reason}', { reason }))
       await patchSettings({ display: { web: { enabled: !enabled } } })
     } finally {
       setBusy(false)
@@ -218,16 +220,16 @@ const WebTab: React.FC = () => {
   const copy = async (): Promise<void> => {
     if (!url) return
     await window.autosermon['system:clipboardWrite'](url)
-    push('success', 'URL copied.')
+    push('success', tr('URL copied.'))
   }
 
   return (
     <Stack>
-      <Card title="Web display">
+      <Card title={tr('Web display')}>
         {!webGate.allowed && <LockNote gate={webGate} />}
         <SwitchRow
-          label="Web display"
-          desc="Shows the audience screen in a browser"
+          label={tr('Web display')}
+          desc={tr('Shows the audience screen in a browser')}
           checked={web.enabled}
           disabled={busy || !webGate.allowed}
           onChange={(next) => void toggle(next)}
@@ -240,14 +242,14 @@ const WebTab: React.FC = () => {
             right={
               <>
                 <Button size="sm" onClick={() => void copy()}>
-                  Copy
+                  {tr('Copy')}
                 </Button>
                 <Button
                   size="sm"
                   onClick={() => void window.autosermon['app:openExternal'](url)}
-                  title="Open in browser"
+                  title={tr('Open in browser')}
                 >
-                  Open
+                  {trx('verb', 'Open')}
                 </Button>
               </>
             }
@@ -258,18 +260,18 @@ const WebTab: React.FC = () => {
             tone="warn"
             right={
               <Button size="sm" disabled={busy} onClick={() => void toggle(true)}>
-                Start server
+                {tr('Start server')}
               </Button>
             }
           >
-            Local server is stopped
+            {tr('Local server is stopped')}
           </NoteRow>
         ) : null}
         <SelectRow
-          label="Screen"
+          label={tr('Screen')}
           value={web.outputId ?? ''}
           options={[
-            { value: '', label: 'First active screen' },
+            { value: '', label: tr('First active screen') },
             // Audience screens: the browser paints the program, not a stage layout.
             ...outputs.filter((o) => isAudienceOutput(o) || o.id === web.outputId).map((o) => ({ value: o.id, label: o.name }))
           ]}

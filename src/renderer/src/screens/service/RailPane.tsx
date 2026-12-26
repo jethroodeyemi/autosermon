@@ -6,6 +6,7 @@
  * Timer, Audio and Macros, built so another tab is one more entry in TABS. Which one is open is
  * the store's (railTab), so the assistant can open one too.
  */
+import { tr } from '@shared/i18n'
 import React, { useLayoutEffect, useRef } from 'react'
 import { cx } from '@/components/ui'
 import s from './service.module.css'
@@ -24,12 +25,12 @@ import { MacrosTab } from './MacrosTab'
  * the macros that drive all of them.
  */
 const TABS: Array<{ id: RailTab; label: string }> = [
-  { id: 'audio', label: 'Audio' },
-  { id: 'messages', label: 'Messages' },
-  { id: 'props', label: 'Props' },
-  { id: 'stage', label: 'Stage' },
-  { id: 'timer', label: 'Timer' },
-  { id: 'macros', label: 'Macros' }
+  { id: 'audio', get label() { return tr('Audio') } },
+  { id: 'messages', get label() { return tr('Messages') } },
+  { id: 'props', get label() { return tr('Props') } },
+  { id: 'stage', get label() { return tr('Stage') } },
+  { id: 'timer', get label() { return tr('Timer') } },
+  { id: 'macros', get label() { return tr('Macros') } }
 ]
 
 /** How far each tab's list was scrolled when it was last open. */
@@ -55,7 +56,7 @@ export const RailPane: React.FC = () => {
       }}
     >
       <div className={r.tabsRow}>
-        <div className={cx(s.sideTabs, r.railTabs)} role="tablist" aria-label="Rail">
+        <div className={cx(s.sideTabs, r.railTabs)} role="tablist" aria-label={tr('Rail')}>
           {TABS.map((t) => (
             <button
               key={t.id}

@@ -13,11 +13,13 @@
  * blank on every screen. It is gone until a link can be brought into the
  * library first.
  */
+import { tr, trn } from '@shared/i18n'
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import type { Id, MediaAsset, MediaCrop, MediaFit, MediaLayer, Slide } from '@shared/types'
 import { CANVAS, makeId } from '@shared/defaults'
 import { browsableMedia } from '@shared/media'
 import { assetFit } from '@shared/media-fit'
+import { folded } from '@shared/words'
 import { useStore } from '@/store'
 import { Button, Input, Modal, Spinner, useToast, cx } from '@/components/ui'
 import { DeleteMediaDialog } from '@/components/media/DeleteMedia'
@@ -120,6 +122,8 @@ const NoPicture: React.FC<{ asset: MediaAsset; loading: 'lazy' | 'eager' }> = ({
   return tileGlyph(asset.kind)
 }
 
+const KIND_NAME: Record<MediaAsset['kind'], string> = { get image() { return tr('image') }, get video() { return tr('video') }, get audio() { return tr('audio') } }
+
 /** One file. Memoised: a click draws the tile chosen and the one it took over from, not the grid. */
 const MediaTile = React.memo(function MediaTile({
   asset,
@@ -158,7 +162,7 @@ const MediaTile = React.memo(function MediaTile({
       </span>
       <span className={s.mediaName}>{asset.name}</span>
       <span className={s.mediaMeta}>
-        {asset.kind} · {bytes(asset.size)}
+        {KIND_NAME[asset.kind]} · {bytes(asset.size)}
       </span>
     </button>
   )
@@ -366,7 +370,7 @@ export const MediaModal: React.FC = () => {
 
   // Image and video are only ever asked for by the slide editor, where the pick goes on the slide.
   const inEditor = useStore((st) => st.editorOpen || st.overlayEditor !== null)
-  const title = wantsVideo ? 'Choose video' : wantsImage ? 'Choose image' : picking || inEditor ? 'Choose media' : 'Add media'
+  const title = wantsVideo ? tr('Choose video') : wantsImage ? tr('Choose image') : picking || inEditor ? tr('Choose media') : tr('Add media')
 
   /* ------------------------------------------------------------ apply */
 
@@ -377,7 +381,7 @@ export const MediaModal: React.FC = () => {
 
       // A pick goes to whoever asked for it.
       if (picking) {
-        if (!sendMediaPick(choices[0].assetId)) push('error', 'Could not use that file; try again.')
+        if (!sendMediaPick(choices[0].assetId)) push('error', tr('Could not use that file; try again.'))
         return
       }
 
@@ -396,21 +400,26 @@ export const MediaModal: React.FC = () => {
           const layer = mediaLayer(choice.kind, choice.name, choice.assetId)
           const outcome = sendEditorMedia({ ...choice, layer })
           if (!outcome) {
-            push('error', 'Could not reach the slide editor; close it and try again.')
+            push('error', tr('Could not reach the slide editor; close it and try again.'))
             return
           }
           outcomes.push(outcome)
         }
         // Said as it happened: the first pick may have replaced a picture or set the background.
         const more = outcomes.length - 1
+        const { name } = choices[0]
         const lead =
           outcomes[0] === 'replaced'
-            ? `Replaced with ${choices[0].name}.`
+            ? more > 0
+              ? trn(more, 'Replaced with {name}. Added {n} more.', 'Replaced with {name}. Added {n} more.', { name })
+              : tr('Replaced with {name}.', { name })
             : outcomes[0] === 'background'
-              ? `Background set to ${choices[0].name}.`
+              ? more > 0
+                ? trn(more, 'Background set to {name}. Added {n} more.', 'Background set to {name}. Added {n} more.', { name })
+                : tr('Background set to {name}.', { name })
               : null
-        if (lead) push('success', more > 0 ? `${lead} Added ${more} more.` : lead)
-        else push('success', choices.length === 1 ? `Added ${choices[0].name}.` : `Added ${choices.length} files.`)
+        if (lead) push('success', lead)
+        else push('success', choices.length === 1 ? tr('Added {name}.', { name }) : trn(choices.length, 'Added {n} file.', 'Added {n} files.'))
         return
       }
 
@@ -429,13 +438,13 @@ export const MediaModal: React.FC = () => {
        */
       const itemId = st.activeItemId
       if (!itemId) {
-        push('warn', 'Open a presentation first.')
+        push('warn', tr('Open a presentation first.'))
         return
       }
       await st.addSlides(itemId, slides)
       const after = useStore.getState().items.find((i) => i.id === itemId)
       if (after) st.selectSlide(Math.max(0, after.slides.length - 1))
-      push('success', `Added ${slides.length} slide${slides.length === 1 ? '' : 's'}.`)
+      push('success', trn(slides.length, 'Added {n} slide.', 'Added {n} slides.'))
     },
     [picking, push]
   )
@@ -447,7 +456,7 @@ export const MediaModal: React.FC = () => {
         await applyAll(choices)
         close()
       } catch (err) {
-        push('error', `Could not add that media. ${err instanceof Error ? err.message : ''}`.trim())
+        push('error', tr('Could not add that media. {reason}', { reason: err instanceof Error ? err.message : '' }).trim())
       } finally {
         setBusy(false)
       }
@@ -470,7 +479,7 @@ export const MediaModal: React.FC = () => {
   const importPaths = useCallback(
     async (paths: string[]) => {
       if (paths.length === 0) {
-        push('warn', 'Could not read that file; use Upload instead.')
+        push('warn', tr('Could not read that file; use Upload instead.'))
         return
       }
       setBusy(true)
@@ -486,13 +495,13 @@ export const MediaModal: React.FC = () => {
               (picking ? usable.slice(0, 1) : usable).map((a) => ({ kind: a.kind === 'video' ? 'video' : 'image', name: a.name, assetId: a.id }))
             )
           } else if (added.length) {
-            push('warn', wantsVideo ? 'That is not a video. Drop a video file.' : wantsImage ? 'That is not a picture. Drop a picture file.' : 'Only pictures and videos can go on a slide.')
+            push('warn', wantsVideo ? tr('That is not a video. Drop a video file.') : wantsImage ? tr('That is not a picture. Drop a picture file.') : tr('Only pictures and videos can go on a slide.'))
           }
           return
         }
-        if (added.length) push('success', `Added ${added.length} file${added.length === 1 ? '' : 's'}.`)
+        if (added.length) push('success', trn(added.length, 'Added {n} file.', 'Added {n} files.'))
       } catch (err) {
-        push('error', `Could not add that media. ${err instanceof Error ? err.message : ''}`.trim())
+        push('error', tr('Could not add that media. {reason}', { reason: err instanceof Error ? err.message : '' }).trim())
       } finally {
         setBusy(false)
       }
@@ -502,13 +511,13 @@ export const MediaModal: React.FC = () => {
 
   const upload = useCallback(async () => {
     const filters = wantsVideo
-      ? [{ name: 'Videos', extensions: VIDEO_EXT }]
+      ? [{ name: tr('Videos'), extensions: VIDEO_EXT }]
       : wantsImage
-        ? [{ name: 'Images', extensions: IMAGE_EXT }]
+        ? [{ name: tr('Images'), extensions: IMAGE_EXT }]
         : [
-            { name: 'Images and videos', extensions: [...IMAGE_EXT, ...VIDEO_EXT] },
-            { name: 'Images', extensions: IMAGE_EXT },
-            { name: 'Videos', extensions: VIDEO_EXT }
+            { name: tr('Images and videos'), extensions: [...IMAGE_EXT, ...VIDEO_EXT] },
+            { name: tr('Images'), extensions: IMAGE_EXT },
+            { name: tr('Videos'), extensions: VIDEO_EXT }
           ]
     setBusy(true)
     try {
@@ -524,7 +533,7 @@ export const MediaModal: React.FC = () => {
           .map((a) => ({ kind: a.kind === 'video' ? 'video' : 'image', name: a.name, assetId: a.id }))
       )
     } catch (err) {
-      push('error', `Import failed. ${err instanceof Error ? err.message : ''}`.trim())
+      push('error', tr('Import failed. {reason}', { reason: err instanceof Error ? err.message : '' }).trim())
     } finally {
       setBusy(false)
     }
@@ -552,10 +561,10 @@ export const MediaModal: React.FC = () => {
   /* ---------------------------------------------------------- library */
 
   const browsable = useMemo(() => {
-    const q = query.trim().toLowerCase()
+    const q = folded(query.trim())
     return media
       .filter((a) => (wantsVideo ? a.kind === 'video' : wantsImage ? a.kind === 'image' : a.kind !== 'audio'))
-      .filter((a) => !q || a.name.toLowerCase().includes(q))
+      .filter((a) => !q || folded(a.name).includes(q))
     // No sort: the store already hands these back in the order the operator
     // set in the media dock. Re-sorting by import date here made the same
     // library look different depending on which surface was showing it.
@@ -575,36 +584,36 @@ export const MediaModal: React.FC = () => {
     {
       id: 'upload',
       glyph: '↑',
-      name: 'Upload',
-      desc: 'From this computer',
+      name: tr('Upload'),
+      desc: tr('From this computer'),
       run: () => void upload()
     },
     {
       id: 'library',
       glyph: '▣',
-      name: 'Media library',
+      name: tr('Media library'),
       desc: '',
       run: () => setMode('library')
     },
     {
       id: 'network',
       glyph: '⌗',
-      name: 'Network',
-      desc: 'From another computer',
+      name: tr('Network'),
+      desc: tr('From another computer'),
       run: () => void openNetwork()
     }
   ]
 
   const backButton = (
     <Button onClick={() => setMode('sources')}>
-      ← Back
+      {tr('← Back')}
     </Button>
   )
 
   const footer =
     mode === 'sources' ? (
-      <Button onClick={close} title="Cancel (Esc)">
-        Cancel
+      <Button onClick={close} title={tr('Cancel (Esc)')}>
+        {tr('Cancel')}
       </Button>
     ) : mode === 'library' ? (
       <>
@@ -612,9 +621,9 @@ export const MediaModal: React.FC = () => {
           <Button
             variant="danger"
             onClick={() => setDoomed([selectedAsset])}
-            title="Delete from media library"
+            title={tr('Delete from media library')}
           >
-            Delete
+            {tr('Delete')}
           </Button>
         )}
         <span className="spacer" />
@@ -622,7 +631,7 @@ export const MediaModal: React.FC = () => {
         <Button
           variant="primary"
           disabled={!selectedAsset || busy}
-          title={selectedAsset ? undefined : 'Select a file first'}
+          title={selectedAsset ? undefined : tr('Select a file first')}
           onClick={() => {
             if (!selectedAsset) return
             void choose([
@@ -635,14 +644,14 @@ export const MediaModal: React.FC = () => {
           }}
         >
           {busy ? <Spinner /> : null}
-          {picking ? 'Choose' : 'Add'}
+          {picking ? tr('Choose') : tr('Add')}
         </Button>
       </>
     ) : (
       <>
         {backButton}
-        <Button onClick={close} title="Close (Esc)">
-          Done
+        <Button onClick={close} title={tr('Close (Esc)')}>
+          {tr('Done')}
         </Button>
       </>
     )
@@ -693,19 +702,19 @@ export const MediaModal: React.FC = () => {
               size="md"
               value={query}
               onChange={(e) => setQuery(e.target.value)}
-              placeholder="Search the media library"
-              aria-label="Search the media library"
+              placeholder={tr('Search the media library')}
+              aria-label={tr('Search the media library')}
             />
             {browsable.length === 0 ? (
               <div className={`${s.noteBox} ${s.noteBoxDashed}`}>
                 {/* With no search, the library has none of the kind asked for. */}
                 {query.trim()
-                  ? `Nothing matches “${query.trim()}”`
+                  ? tr('Nothing matches “{query}”', { query: query.trim() })
                   : wantsVideo
-                    ? 'No videos yet'
+                    ? tr('No videos yet')
                     : wantsImage
-                      ? 'No pictures yet'
-                      : 'No media yet'}
+                      ? tr('No pictures yet')
+                      : tr('No media yet')}
               </div>
             ) : (
               <LibraryGrid
@@ -724,29 +733,29 @@ export const MediaModal: React.FC = () => {
             {starting && (
               <div className={s.busyRow}>
                 <Spinner />
-                Starting server…
+                {tr('Starting server…')}
               </div>
             )}
             {!starting && serverError && (
               <div className={s.errorBox}>
-                <span style={{ flex: 1 }}>Could not start the server. {serverError}</span>
+                <span style={{ flex: 1 }}>{tr('Could not start the server. {reason}', { reason: serverError })}</span>
                 <Button size="xs" onClick={() => void openNetwork()}>
-                  Retry
+                  {tr('Retry')}
                 </Button>
               </div>
             )}
             {!starting && !serverError && lanUrl && !uploadOn && (
               <div className={s.errorBox}>
-                <span style={{ flex: 1 }}>The upload page is off</span>
+                <span style={{ flex: 1 }}>{tr('The upload page is off')}</span>
                 <Button
                   size="xs"
                   onClick={() =>
                     void patchSettings({ network: { remoteMedia: { enabled: true } } }).catch((err: unknown) =>
-                      push('error', `Could not turn on the upload page. ${err instanceof Error ? err.message : ''}`.trim())
+                      push('error', tr('Could not turn on the upload page. {reason}', { reason: err instanceof Error ? err.message : '' }).trim())
                     )
                   }
                 >
-                  Turn on
+                  {tr('Turn on')}
                 </Button>
               </div>
             )}
@@ -754,8 +763,8 @@ export const MediaModal: React.FC = () => {
               <>
                 <p className={s.copy}>
                   {uploadPin
-                    ? 'Open this address on a device on the same network, then enter the PIN'
-                    : 'Open this address on a device on the same network'}
+                    ? tr('Open this address on a device on the same network, then enter the PIN')
+                    : tr('Open this address on a device on the same network')}
                 </p>
                 <div className={s.urlRow}>
                   <span className={s.urlText} title={lanUrl}>
@@ -765,18 +774,18 @@ export const MediaModal: React.FC = () => {
                     size="sm"
                     onClick={() => {
                       void window.autosermon['system:clipboardWrite'](lanUrl)
-                      push('success', 'Address copied.')
+                      push('success', tr('Address copied.'))
                     }}
                   >
-                    Copy
+                    {tr('Copy')}
                   </Button>
                   <Button size="sm" onClick={() => void window.autosermon['app:openExternal'](lanUrl)}>
-                    Open ↗
+                    {tr('Open ↗')}
                   </Button>
                 </div>
                 {server.addresses.length > 1 && (
                   <div className={s.noteBox}>
-                    Other addresses:{' '}
+                    {tr('Other addresses:')}{' '}
                     <span className="mono" style={{ color: 'var(--fg-muted)' }}>
                       {server.addresses.join(' · ')}
                     </span>
@@ -785,14 +794,14 @@ export const MediaModal: React.FC = () => {
                 <div className={s.rowBetween}>
                   <span />
                   <Button size="sm" onClick={() => setMode('library')}>
-                    Browse media library
+                    {tr('Browse media library')}
                   </Button>
                 </div>
               </>
             )}
             {!starting && !serverError && !lanUrl && (
               <div className={`${s.noteBox} ${s.noteBoxDashed}`}>
-                No network address found; check Settings → Network
+                {tr('No network address found; check Settings → Network')}
               </div>
             )}
           </div>

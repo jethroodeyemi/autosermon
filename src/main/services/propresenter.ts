@@ -20,6 +20,7 @@
  * thing it read — which on a Sunday means a verse staying up after the
  * operator has taken it down.
  */
+import { shownRef } from '../../shared/book-name'
 import { mkdir, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import type { ProgramState, Settings } from '../../shared/types'
@@ -42,7 +43,7 @@ export const frameOf = (state: ProgramState): Frame => {
   switch (content.type) {
     case 'scripture': {
       const text = content.verses.map((v) => v.text).join(' ').replace(/\s+/g, ' ').trim()
-      return { text, reference: content.ref, translation: content.translation, status: 'live' }
+      return { text, reference: shownRef(content.ref, content.verses), translation: content.translation, status: 'live' }
     }
     case 'note':
       return {

@@ -6,6 +6,8 @@
  * to `importForeignFile` by extension. Text import templates are in
  * text-templates.ts.
  */
+import { sectionInEnglish } from '../../shared/section-names'
+import { tr, trn } from '../../shared/i18n'
 import { readFile, stat } from 'node:fs/promises'
 import { basename, dirname, extname, join } from 'node:path'
 import { unzipSync } from 'fflate'
@@ -63,7 +65,7 @@ export const makeItem = (
 ): ServiceItem => ({
   id: makeId(),
   kind,
-  name: name.trim() || 'Untitled presentation',
+  name: name.trim() || tr('Untitled presentation'),
   color: kind === 'song' ? '#e0407a' : '#8b9cf5',
   slides,
   tags: [],
@@ -109,7 +111,7 @@ const GROUP_PATTERNS: Array<[RegExp, string]> = [
 
 /** Map a foreign section label ("V1", "Verse 2:", "c") onto our group names. */
 export const canonicalGroup = (raw: string): string | null => {
-  const label = raw.replace(/^\[|\]$/g, '').replace(/:$/, '').trim()
+  const label = sectionInEnglish(raw).replace(/^\[|\]$/g, '').replace(/:$/, '').trim()
   if (!label) return null
   for (const [re, name] of GROUP_PATTERNS) {
     const m = re.exec(label)
@@ -604,7 +606,7 @@ const parseProPresenter = (buf: Uint8Array, name: string): ForeignImport => {
         }
       }
     } catch {
-      result.warnings.push(`${name}: the ProPresenter bundle could not be unpacked.`)
+      result.warnings.push(`${name}: ${tr('the ProPresenter bundle could not be unpacked.')}`)
     }
   } else {
     const asText = Buffer.from(buf).toString('utf8')
@@ -618,7 +620,7 @@ const parseProPresenter = (buf: Uint8Array, name: string): ForeignImport => {
 
   if (chunks.length === 0) {
     result.warnings.push(
-      `${name}: no slide text could be read.`
+      `${name}: ${tr('no slide text could be read.')}`
     )
     return result
   }
@@ -683,7 +685,7 @@ const parseSongXml = (xml: string, name: string, theme: Theme | null = null): Fo
   const lyricsNode = findFirst(root, 'lyrics')
   if (openLpVerses.length > 0 && lyricsNode) {
     const title =
-      textOf(findFirst(root, 'title')).trim() || basename(name, extname(name)) || 'Imported song'
+      textOf(findFirst(root, 'title')).trim() || basename(name, extname(name)) || tr('Imported song')
     const author = findAll(root, 'author')
       .map((a) => textOf(a).trim())
       .filter(Boolean)
@@ -711,7 +713,7 @@ const parseSongXml = (xml: string, name: string, theme: Theme | null = null): Fo
   const lyrics = textOf(findFirst(songNode, 'lyrics'))
   if (lyrics.trim()) {
     const title =
-      textOf(findFirst(songNode, 'title')).trim() || basename(name, extname(name)) || 'Imported song'
+      textOf(findFirst(songNode, 'title')).trim() || basename(name, extname(name)) || tr('Imported song')
     const author = textOf(findFirst(songNode, 'author')).trim()
     const copyright = textOf(findFirst(songNode, 'copyright')).trim()
     const ccli = textOf(findFirst(songNode, 'ccli')).trim()
@@ -735,7 +737,7 @@ const parseSongXml = (xml: string, name: string, theme: Theme | null = null): Fo
     return result
   }
 
-  result.warnings.push(`${name}: no song or slide data was found in this XML file.`)
+  result.warnings.push(`${name}: ${tr('no song or slide data was found in this XML file.')}`)
   return result
 }
 
@@ -751,11 +753,11 @@ const parseJsonImport = (text: string, name: string, theme: Theme | null = null)
   try {
     raw = JSON.parse(text) as unknown
   } catch (err) {
-    result.warnings.push(`${name}: not a valid JSON file.`)
+    result.warnings.push(`${name}: ${tr('not a valid JSON file.')}`)
     return result
   }
   if (!isRecord(raw)) {
-    result.warnings.push(`${name}: not a supported JSON file.`)
+    result.warnings.push(`${name}: ${tr('not a supported JSON file.')}`)
     return result
   }
 
@@ -808,7 +810,7 @@ const parseJsonImport = (text: string, name: string, theme: Theme | null = null)
   }
 
   if (result.items.length === 0 && result.schedules.length === 0) {
-    result.warnings.push(`${name}: no presentation or schedule was found in this JSON file.`)
+    result.warnings.push(`${name}: ${tr('no presentation or schedule was found in this JSON file.')}`)
   } else {
     // An item, a slide or a session read whole keeps the id it was written with.
     result.keepsIds = true
@@ -885,7 +887,7 @@ const parseScheduleCsv = (text: string, name: string): ForeignImport => {
   const result = empty()
   const rows = parseCsv(text)
   if (rows.length === 0) {
-    result.warnings.push(`${name}: the file had no rows.`)
+    result.warnings.push(`${name}: ${tr('the file had no rows.')}`)
     return result
   }
   const header = rows[0].map((c) => c.trim().toLowerCase())
@@ -926,12 +928,12 @@ const parseScheduleCsv = (text: string, name: string): ForeignImport => {
     sessions.push(session)
   }
   if (sessions.length === 0) {
-    result.warnings.push(`${name}: no schedule rows could be read (expected name, start, duration, minister).`)
+    result.warnings.push(`${name}: ${tr('no schedule rows could be read (expected name, start, duration, minister).')}`)
     return result
   }
   result.schedules.push({
     id: makeId(),
-    name: basename(name, extname(name)) || 'Imported schedule',
+    name: basename(name, extname(name)) || tr('Imported schedule'),
     sessions,
     ...nowPair(),
     version: SCHEDULE_VERSION
@@ -943,7 +945,7 @@ const parseScheduleCsv = (text: string, name: string): ForeignImport => {
 
 const parsePlainText = (text: string, name: string, markdown: boolean): ForeignImport => {
   const result = empty()
-  const title = basename(name, extname(name)) || 'Imported text'
+  const title = basename(name, extname(name)) || tr('Imported text')
   const chunks: TextChunk[] = []
   let pendingTitle: string | undefined
   let pendingGroup: string | undefined
@@ -954,11 +956,11 @@ const parsePlainText = (text: string, name: string, markdown: boolean): ForeignI
 
     const heading = markdown ? /^#{1,6}\s+(.*)$/.exec(first) : null
     const bracket = /^\[([^\]]+)\]$/.exec(first)
-    const labelled = /^([A-Za-z][A-Za-z -]{0,18}\s*\d{0,2})\s*:$/.exec(first)
+    const labelled = /^([\p{L}][\p{L}\p{M} -]{0,18}\s*\d{0,2})\s*[:：]$/u.exec(first)
     const label = heading?.[1] ?? bracket?.[1] ?? labelled?.[1]
 
     if (label && lines.length === 1) {
-      const group = canonicalGroup(label)
+      const group = canonicalGroup(first) ?? canonicalGroup(label)
       if (group) {
         pendingGroup = group
         pendingTitle = undefined
@@ -974,7 +976,7 @@ const parsePlainText = (text: string, name: string, markdown: boolean): ForeignI
     let chunkGroup = pendingGroup
     if (label && lines.length > 1) {
       body = lines.slice(1).join('\n').trim()
-      const group = canonicalGroup(label)
+      const group = canonicalGroup(first) ?? canonicalGroup(label)
       if (group) chunkGroup = group
       else chunkTitle = label.trim()
     }
@@ -995,7 +997,7 @@ const parsePlainText = (text: string, name: string, markdown: boolean): ForeignI
   }
 
   if (chunks.length === 0) {
-    result.warnings.push(`${name}: the file contained no readable text.`)
+    result.warnings.push(`${name}: ${tr('the file contained no readable text.')}`)
     return result
   }
   const kind = chunks.some((c) => c.group) ? 'song' : 'presentation'
@@ -1022,8 +1024,8 @@ const parseDocument = (buf: Buffer, name: string, ext: string): ForeignImport =>
     const failed = empty()
     failed.warnings.push(
       ext === 'pdf'
-        ? `${name}: the PDF has no text. Import scanned pages as images.`
-        : `${name}: the document contained no readable text.`
+        ? `${name}: ${tr('the PDF has no text. Import scanned pages as images.')}`
+        : `${name}: ${tr('the document contained no readable text.')}`
     )
     return failed
   }
@@ -1102,7 +1104,7 @@ const readProPresenter7 = async (file: string): Promise<ForeignImport | null> =>
     slides = withMedia.slides
     if (withMedia.missing.length) {
       result.warnings.push(
-        `${basename(file)}: ${withMedia.missing.length} picture${withMedia.missing.length === 1 ? '' : 's'} could not be found (${withMedia.missing.slice(0, 3).join(', ')}).`
+        `${basename(file)}: ${trn(withMedia.missing.length, '{n} picture could not be found ({names}).', '{n} pictures could not be found ({names}).', { names: withMedia.missing.slice(0, 3).join(', ') })}`
       )
     }
   }
@@ -1159,7 +1161,7 @@ export const importForeignFile = async (
       return powerPoint === 'text' ? inTheme(read, theme) : read
     } catch (err) {
       const failed = empty()
-      failed.warnings.push(`${name}: import failed (${(err as Error).message}).`)
+      failed.warnings.push(`${name}: ${tr('import failed ({reason}).', { reason: (err as Error).message })}`)
       return failed
     }
   }
@@ -1168,12 +1170,12 @@ export const importForeignFile = async (
     buf = await readFile(file)
   } catch (err) {
     const failed = empty()
-    failed.warnings.push(`${name}: could not be read (${(err as Error).message}).`)
+    failed.warnings.push(`${name}: ${tr('could not be read ({reason}).', { reason: (err as Error).message })}`)
     return failed
   }
   if (buf.byteLength > 80_000_000) {
     const failed = empty()
-    failed.warnings.push(`${name}: too large to import as text.`)
+    failed.warnings.push(`${name}: ${tr('too large to import as text.')}`)
     return failed
   }
 
@@ -1202,7 +1204,7 @@ export const importForeignFile = async (
     }
   } catch (err) {
     const failed = empty()
-    failed.warnings.push(`${name}: import failed (${(err as Error).message}).`)
+    failed.warnings.push(`${name}: ${tr('import failed ({reason}).', { reason: (err as Error).message })}`)
     return failed
   }
 }

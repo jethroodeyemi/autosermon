@@ -6,9 +6,11 @@
  * being executed here — main has no idea what the operator is looking at.
  * The menu is rebuilt as the saved looks change, for the Output ▸ Looks submenu.
  */
+import { tr } from '../shared/i18n'
 import { app, BrowserWindow, Menu, shell, type BaseWindow, type MenuItem, type MenuItemConstructorOptions } from 'electron'
 import { chordToAccelerator } from '../shared/accelerator'
-import type { AppMenuItem, EditCommand } from '../shared/chrome'
+import { menuLetter, type AppMenuItem, type EditCommand } from '../shared/chrome'
+import { keyName } from '../shared/key-names'
 import type { ServiceContext } from './context'
 import { requestQuit } from './closeGuard'
 import { log } from './log'
@@ -70,29 +72,29 @@ export function buildMenu(ctx: ServiceContext): void {
   }
 
   const fileMenu: MenuItemConstructorOptions = {
-    label: '&File',
+    label: tr('&File'),
     submenu: [
-      { label: 'New Playlist', accelerator: 'CmdOrCtrl+Shift+N', click: send('playlist:new') },
-      { label: 'New Presentation', accelerator: 'CmdOrCtrl+N', click: send('item:new') },
+      { label: tr('New Playlist'), accelerator: 'CmdOrCtrl+Shift+N', click: send('playlist:new') },
+      { label: tr('New Presentation'), accelerator: 'CmdOrCtrl+N', click: send('item:new') },
       { type: 'separator' },
-      { label: 'Import…', accelerator: 'CmdOrCtrl+O', click: send('doc:import') },
-      { label: 'Export…', accelerator: 'CmdOrCtrl+Shift+E', click: send('doc:export') },
+      { label: tr('Import…'), accelerator: 'CmdOrCtrl+O', click: send('doc:import') },
+      { label: tr('Export…'), accelerator: 'CmdOrCtrl+Shift+E', click: send('doc:export') },
       /*
        * A Mac's ⌥⌘B only. On Windows and Linux Ctrl+Alt is AltGr, which types
        * characters on many keyboards (AltGr+B is "{" in Hungarian), and a menu's
        * key is answered even in a text box: typing one backed the library up.
        */
-      { label: 'Back Up…', ...(isMac ? { accelerator: 'Cmd+Alt+B' } : {}), click: send('doc:backup') },
+      { label: tr('Back Up…'), ...(isMac ? { accelerator: 'Cmd+Alt+B' } : {}), click: send('doc:backup') },
       { type: 'separator' },
-      { label: 'Restore from Backup…', click: send('doc:restore') },
+      { label: tr('Restore from Backup…'), click: send('doc:restore') },
       ...(isMac
         ? []
         : ([
             { type: 'separator' },
-            { label: 'Settings…', ...hotkeyShortcut('openSettings'), click: send('settings:open') },
+            { label: tr('Settings…'), ...hotkeyShortcut('openSettings'), click: send('settings:open') },
             { type: 'separator' },
             // Not the quit role: an editor's edits are saved before the app leaves (closeGuard.ts).
-            { label: 'Exit', accelerator: process.platform === 'win32' ? undefined : 'CmdOrCtrl+Q', click: () => requestQuit(getMainWindow()) }
+            { label: tr('Exit'), accelerator: process.platform === 'win32' ? undefined : 'CmdOrCtrl+Q', click: () => requestQuit(getMainWindow()) }
           ] as MenuItemConstructorOptions[]))
     ]
   }
@@ -110,30 +112,30 @@ export function buildMenu(ctx: ServiceContext): void {
       event?.triggeredByAccelerator ? runEditCommand(command, win ?? null) : ctx.emit({ type: 'menu:action', action: `edit:${command}` })
   })
   const editMenu: MenuItemConstructorOptions = {
-    label: '&Edit',
+    label: tr('&Edit'),
     submenu: [
-      editItem('Undo', 'undo', 'CmdOrCtrl+Z'),
-      editItem('Redo', 'redo', isMac ? 'Cmd+Shift+Z' : process.platform === 'win32' ? 'Ctrl+Y' : 'Ctrl+Shift+Z'),
+      editItem(tr('Undo'), 'undo', 'CmdOrCtrl+Z'),
+      editItem(tr('Redo'), 'redo', isMac ? 'Cmd+Shift+Z' : process.platform === 'win32' ? 'Ctrl+Y' : 'Ctrl+Shift+Z'),
       { type: 'separator' },
-      editItem('Cut', 'cut', 'CmdOrCtrl+X'),
-      editItem('Copy', 'copy', 'CmdOrCtrl+C'),
-      editItem('Paste', 'paste', 'CmdOrCtrl+V'),
+      editItem(tr('Cut'), 'cut', 'CmdOrCtrl+X'),
+      editItem(tr('Copy'), 'copy', 'CmdOrCtrl+C'),
+      editItem(tr('Paste'), 'paste', 'CmdOrCtrl+V'),
       ...(isMac
         ? ([
-            { role: 'pasteAndMatchStyle' },
-            editItem('Delete', 'delete'),
-            editItem('Select All', 'selectAll', 'Cmd+A'),
+            { role: 'pasteAndMatchStyle', label: tr('Paste and Match Style') },
+            editItem(tr('Delete'), 'delete'),
+            editItem(tr('Select All'), 'selectAll', 'Cmd+A'),
             { type: 'separator' },
-            { label: 'Speech', submenu: [{ role: 'startSpeaking' }, { role: 'stopSpeaking' }] }
+            { label: tr('Speech'), submenu: [{ role: 'startSpeaking', label: tr('Start Speaking') }, { role: 'stopSpeaking', label: tr('Stop Speaking') }] }
           ] as MenuItemConstructorOptions[])
-        : ([editItem('Delete', 'delete'), { type: 'separator' }, editItem('Select All', 'selectAll', 'Ctrl+A')] as MenuItemConstructorOptions[])),
+        : ([editItem(tr('Delete'), 'delete'), { type: 'separator' }, editItem(tr('Select All'), 'selectAll', 'Ctrl+A')] as MenuItemConstructorOptions[])),
       { type: 'separator' },
-      { label: 'Find Slide…', ...hotkeyShortcut('slideSearch'), click: send('slide:search') }
+      { label: tr('Find Slide…'), ...hotkeyShortcut('slideSearch'), click: send('slide:search') }
     ]
   }
 
   const viewMenu: MenuItemConstructorOptions = {
-    label: '&View',
+    label: tr('&View'),
     submenu: [
       /*
        * Reload and the developer tools are for building the app. In a church
@@ -145,13 +147,13 @@ export function buildMenu(ctx: ServiceContext): void {
         : ([{ role: 'reload' }, { role: 'forceReload' }, { role: 'toggleDevTools' }, { type: 'separator' }] as MenuItemConstructorOptions[])),
       // windows.ts's own zoom, not the zoomIn/zoomOut/resetZoom roles: it keeps the level readable
       // and the window buttons the title row's height, neither of which a role can be told to do.
-      { label: 'Actual Size', accelerator: 'CmdOrCtrl+0', click: (_item, win) => zoomWindowIfReal(win, null) },
+      { label: tr('Actual Size'), accelerator: 'CmdOrCtrl+0', click: (_item, win) => zoomWindowIfReal(win, null) },
       // Ctrl+Plus needs Shift on most keyboards; Ctrl+= is the same key, unshifted, and zooms in too.
-      { label: 'Zoom In', accelerator: 'CmdOrCtrl+=', click: (_item, win) => zoomWindowIfReal(win, 0.5) },
-      { label: 'Zoom In', accelerator: 'CmdOrCtrl+Plus', visible: false, click: (_item, win) => zoomWindowIfReal(win, 0.5) },
-      { label: 'Zoom Out', accelerator: 'CmdOrCtrl+-', click: (_item, win) => zoomWindowIfReal(win, -0.5) },
+      { label: tr('Zoom In'), accelerator: 'CmdOrCtrl+=', click: (_item, win) => zoomWindowIfReal(win, 0.5) },
+      { label: tr('Zoom In'), accelerator: 'CmdOrCtrl+Plus', visible: false, click: (_item, win) => zoomWindowIfReal(win, 0.5) },
+      { label: tr('Zoom Out'), accelerator: 'CmdOrCtrl+-', click: (_item, win) => zoomWindowIfReal(win, -0.5) },
       { type: 'separator' },
-      { role: 'togglefullscreen' }
+      { role: 'togglefullscreen', label: tr('Toggle Full Screen') }
     ]
   }
 
@@ -166,42 +168,42 @@ export function buildMenu(ctx: ServiceContext): void {
       })
     ),
     ...((settings.display.looks ?? []).length ? [{ type: 'separator' } as MenuItemConstructorOptions] : []),
-    { label: 'Edit Looks…', click: send('looks:edit') }
+    { label: tr('Edit Looks…'), click: send('looks:edit') }
   ]
 
   const outputMenu: MenuItemConstructorOptions = {
-    label: '&Output',
+    label: tr('&Output'),
     submenu: [
       // The header's Audience and Stage buttons: each kind of screen on or off, as ProPresenter's.
       {
-        label: 'Audience On',
+        label: tr('Audience On'),
         accelerator: 'CmdOrCtrl+Return',
         // Ctrl+Enter also saves a dialog or a text box: the window decides whether this key is for it.
         click: (_item, _win, event) =>
           ctx.emit({ type: 'menu:action', action: event?.triggeredByAccelerator ? 'output:on:key' : 'output:on' })
       },
-      { label: 'Audience Off', click: send('output:off') },
-      { label: 'Stage On', click: send('stage:on') },
-      { label: 'Stage Off', click: send('stage:off') },
+      { label: tr('Audience Off'), click: send('output:off') },
+      { label: tr('Stage On'), click: send('stage:on') },
+      { label: tr('Stage Off'), click: send('stage:off') },
       { type: 'separator' },
-      { label: 'Clear Output', accelerator: 'CmdOrCtrl+Shift+X', click: send('output:clear') },
+      { label: tr('Clear Output'), accelerator: 'CmdOrCtrl+Shift+X', click: send('output:clear') },
       { type: 'separator' },
-      { label: 'Looks', submenu: lookItems },
+      { label: tr('Looks'), submenu: lookItems },
       // Which monitor each screen is on, as ProPresenter's Configure Screens.
-      { label: 'Output Settings…', click: send('output:settings') }
+      { label: tr('Output Settings…'), click: send('output:settings') }
     ]
   }
 
   const helpMenu: MenuItemConstructorOptions = {
     role: 'help',
-    label: '&Help',
+    label: tr('&Help'),
     submenu: [
-      { label: 'Keyboard Shortcuts', accelerator: 'CmdOrCtrl+/', click: send('help:shortcuts') },
-      { label: 'Documentation', click: () => openExternal(DOCS_URL) },
-      { label: 'Report an Issue', click: () => openExternal(ISSUES_URL) },
+      { label: tr('Keyboard Shortcuts'), accelerator: 'CmdOrCtrl+/', click: send('help:shortcuts') },
+      { label: tr('Documentation'), click: () => openExternal(DOCS_URL) },
+      { label: tr('Report an Issue'), click: () => openExternal(ISSUES_URL) },
       { type: 'separator' },
-      { label: 'Open Log Folder', click: send('help:logs') },
-      ...(isMac ? [] : ([{ type: 'separator' }, { label: 'About AutoSermon', click: send('help:about') }] as MenuItemConstructorOptions[]))
+      { label: tr('Open Log Folder'), click: send('help:logs') },
+      ...(isMac ? [] : ([{ type: 'separator' }, { label: tr('About AutoSermon'), click: send('help:about') }] as MenuItemConstructorOptions[]))
     ]
   }
 
@@ -211,19 +213,19 @@ export function buildMenu(ctx: ServiceContext): void {
     template.push({
       label: app.name,
       submenu: [
-        { role: 'about', label: 'About AutoSermon' },
+        { role: 'about', label: tr('About AutoSermon') },
         { type: 'separator' },
-        { label: 'Check for Updates…', click: send('app:checkUpdates') },
-        { label: 'Settings…', ...hotkeyShortcut('openSettings'), click: send('settings:open') },
+        { label: tr('Check for Updates…'), click: send('app:checkUpdates') },
+        { label: tr('Settings…'), ...hotkeyShortcut('openSettings'), click: send('settings:open') },
         { type: 'separator' },
-        { role: 'services' },
+        { role: 'services', label: tr('Services') },
         { type: 'separator' },
         // Named here: the roles' own labels use app.name, which is the package's lowercase "autosermon".
-        { role: 'hide', label: 'Hide AutoSermon' },
-        { role: 'hideOthers' },
-        { role: 'unhide' },
+        { role: 'hide', label: tr('Hide AutoSermon') },
+        { role: 'hideOthers', label: tr('Hide Others') },
+        { role: 'unhide', label: tr('Show All') },
         { type: 'separator' },
-        { label: 'Quit AutoSermon', accelerator: 'Cmd+Q', click: () => requestQuit(getMainWindow()) }
+        { label: tr('Quit AutoSermon'), accelerator: 'Cmd+Q', click: () => requestQuit(getMainWindow()) }
       ]
     })
   }
@@ -233,12 +235,18 @@ export function buildMenu(ctx: ServiceContext): void {
   if (isMac) {
     template.push({
       role: 'window',
-      submenu: [{ role: 'minimize' }, { role: 'zoom' }, { type: 'separator' }, { role: 'front' }]
+      label: tr('Window'),
+      submenu: [
+        { role: 'minimize', label: tr('Minimize') },
+        { role: 'zoom', label: tr('Zoom') },
+        { type: 'separator' },
+        { role: 'front', label: tr('Bring All to Front') }
+      ]
     })
   } else {
     // Windows and Linux keep update checks in Help, where users expect them.
     const submenu = helpMenu.submenu as MenuItemConstructorOptions[]
-    submenu.splice(3, 0, { type: 'separator' }, { label: 'Check for Updates…', click: send('app:checkUpdates') })
+    submenu.splice(3, 0, { type: 'separator' }, { label: tr('Check for Updates…'), click: send('app:checkUpdates') })
   }
 
   template.push(helpMenu)
@@ -257,12 +265,13 @@ const shortcutLabel = (accelerator: string): string =>
   accelerator
     .split('+')
     .map((key) => {
-      if (/^(CmdOrCtrl|CommandOrControl)$/i.test(key)) return process.platform === 'darwin' ? '⌘' : 'Ctrl'
+      if (/^(CmdOrCtrl|CommandOrControl)$/i.test(key)) return process.platform === 'darwin' ? '⌘' : keyName('Ctrl')
       if (/^(Cmd|Command)$/i.test(key)) return '⌘'
-      if (/^Control$/i.test(key)) return 'Ctrl'
-      if (/^Return$/i.test(key)) return 'Enter'
+      if (/^(Control|Ctrl)$/i.test(key)) return keyName('Ctrl')
+      if (/^Return$/i.test(key)) return keyName('Enter')
+      if (/^Esc$/i.test(key)) return keyName('Escape')
       if (/^Plus$/i.test(key)) return '+'
-      return key.length === 1 ? key.toUpperCase() : key
+      return key.length === 1 ? key.toUpperCase() : keyName(key)
     })
     .join('+')
 
@@ -287,7 +296,7 @@ export function appMenuModel(): AppMenuItem[] {
       const path = [...at, i]
       if (item.type === 'separator') return [{ label: '', type: 'separator', enabled: false, path }]
       const raw = item.label ?? ''
-      const mnemonic = /&([^&])/.exec(raw)?.[1]?.toUpperCase()
+      const mnemonic = menuLetter(raw)
       const label = raw.replace(/&(.)/g, '$1')
       const sub = item.submenu?.items
       if (sub) return [{ label, mnemonic, type: 'submenu', enabled: item.enabled, path, submenu: walk(sub, path) }]

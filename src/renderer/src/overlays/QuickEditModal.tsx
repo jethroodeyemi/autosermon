@@ -13,6 +13,7 @@
  * click outside and Open full editor all save it. Cancel lets it go, and asks
  * first.
  */
+import { tr } from '@shared/i18n'
 import React, { useEffect, useRef, useState } from 'react'
 import type { Slide, TextLayer } from '@shared/types'
 import { Button, ConfirmDialog, Modal, useToast } from '@/components/ui'
@@ -80,7 +81,7 @@ export const QuickEditModal: React.FC = () => {
       }))
       return true
     } catch (err) {
-      push('error', `Could not save that edit. ${err instanceof Error ? err.message : ''}`.trim())
+      push('error', tr('Could not save that edit. {reason}', { reason: err instanceof Error ? err.message : '' }).trim())
       return false
     } finally {
       setSaving(false)
@@ -110,17 +111,17 @@ export const QuickEditModal: React.FC = () => {
       // While the question is up, Esc and the backdrop belong to it.
       onClose={confirming ? () => undefined : () => void leave()}
       width={560}
-      title="Quick edit"
-      sub={`Slide ${target.slideIndex + 1} of ${item.name}`}
+      title={tr('Quick edit')}
+      sub={tr('Slide {number} of {name}', { number: target.slideIndex + 1, name: item.name })}
       footer={
         <>
           <Button disabled={saving} onClick={() => void openFullEditor()}>
-            Open full editor
+            {tr('Open full editor')}
           </Button>
           <span style={{ flex: 1 }} />
-          <Button onClick={cancel}>Cancel</Button>
-          <Button variant="primary" disabled={saving} onClick={() => void save()} title={`Save (${keyLabel('Mod+Enter')})`}>
-            Save
+          <Button onClick={cancel}>{tr('Cancel')}</Button>
+          <Button variant="primary" disabled={saving} onClick={() => void save()} title={tr('Save ({key})', { key: keyLabel('Mod+Enter') })}>
+            {tr('Save')}
           </Button>
         </>
       }
@@ -136,11 +137,11 @@ export const QuickEditModal: React.FC = () => {
         }}
       >
         {layers.length === 0 ? (
-          <p className={s.qeNone}>This slide has no text</p>
+          <p className={s.qeNone}>{tr('This slide has no text')}</p>
         ) : (
           layers.map((layer, i) => (
             <label key={layer.id} className={s.qeField}>
-              <span className={s.qeLabel}>{layer.name || (i === 0 ? 'Body' : `Text ${i + 1}`)}</span>
+              <span className={s.qeLabel}>{layer.name || (i === 0 ? tr('Body') : tr('Text {number}', { number: i + 1 }))}</span>
               <textarea
                 ref={i === 0 ? first : undefined}
                 className={s.qeInput}
@@ -155,8 +156,8 @@ export const QuickEditModal: React.FC = () => {
       </div>
       <ConfirmDialog
         open={confirming}
-        title="Discard changes?"
-        confirmLabel="Discard"
+        title={tr('Discard changes?')}
+        confirmLabel={tr('Discard')}
         danger
         onConfirm={close}
         onClose={() => setConfirming(false)}

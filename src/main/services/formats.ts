@@ -7,6 +7,7 @@
  * before anyone trusts it, and re-identifies documents on import so the same
  * file can be imported twice without clobbering existing work.
  */
+import { tr } from '../../shared/i18n'
 import { createHash } from 'node:crypto'
 import { createReadStream, createWriteStream } from 'node:fs'
 import { open, readFile, stat, unlink, writeFile, type FileHandle } from 'node:fs/promises'
@@ -93,14 +94,14 @@ export const FORMAT_VERSION = 1
 const MAX_PART_BYTES = 500_000_000
 
 export const DOC_LABELS: Record<AutoSermonDocKind, string> = {
-  service: 'AutoSermon playlist',
-  item: 'AutoSermon presentation',
-  theme: 'AutoSermon theme',
-  template: 'AutoSermon template',
-  schedule: 'AutoSermon schedule',
-  layout: 'AutoSermon display layout',
-  bible: 'AutoSermon translation',
-  backup: 'AutoSermon backup'
+  get service() { return tr('AutoSermon playlist') },
+  get item() { return tr('AutoSermon presentation') },
+  get theme() { return tr('AutoSermon theme') },
+  get template() { return tr('AutoSermon template') },
+  get schedule() { return tr('AutoSermon schedule') },
+  get layout() { return tr('AutoSermon display layout') },
+  get bible() { return tr('AutoSermon translation') },
+  get backup() { return tr('AutoSermon backup') }
 }
 
 const KIND_BY_EXT = Object.entries(DOC_EXTENSIONS).reduce<Record<string, AutoSermonDocKind>>(
@@ -408,7 +409,7 @@ export const coerceItem = (v: unknown): ServiceItem | null => {
   const item: ServiceItem = {
     id: str(v.id) || makeId(),
     kind: oneOf(v.kind, ITEM_KINDS, 'presentation'),
-    name: str(v.name, 'Untitled presentation'),
+    name: str(v.name, tr('Untitled presentation')),
     color: str(v.color, '#8b9cf5'),
     // Every slide in the presentation's one size, whatever it was made in.
     slides: slidesInSize(slides, size),
@@ -444,7 +445,7 @@ export const coerceProp = (v: unknown): Prop | null => {
   const now = Date.now()
   return {
     id: str(v.id) || makeId(),
-    name: str(v.name).trim() || 'Untitled prop',
+    name: str(v.name).trim() || tr('Untitled prop'),
     slide,
     createdAt: num(v.createdAt, now),
     updatedAt: num(v.updatedAt, now)
@@ -461,7 +462,7 @@ export const coerceMessage = (v: unknown): Message | null => {
   }
   return {
     id: str(v.id) || makeId(),
-    name: str(v.name).trim() || 'Untitled message',
+    name: str(v.name).trim() || tr('Untitled message'),
     text: str(v.text).slice(0, 2000),
     themeId: nullableStr(v.themeId),
     dismiss: coerceDismiss(v.dismiss),
@@ -481,7 +482,7 @@ export const coerceMessageTheme = (v: unknown): MessageTheme | null => {
   const now = Date.now()
   return {
     id: str(v.id) || makeId(),
-    name: str(v.name).trim() || 'Untitled message theme',
+    name: str(v.name).trim() || tr('Untitled message theme'),
     slide,
     textLayerId: nullableStr(v.textLayerId),
     createdAt: num(v.createdAt, now),
@@ -494,7 +495,7 @@ export const coercePlaylist = (v: unknown): Playlist | null => {
   const now = Date.now()
   const pl: Playlist = {
     id: str(v.id) || makeId(),
-    name: str(v.name, 'Untitled playlist'),
+    name: str(v.name, tr('Untitled playlist')),
     itemIds: strList(v.itemIds),
     createdAt: num(v.createdAt, now),
     updatedAt: num(v.updatedAt, now)
@@ -514,7 +515,7 @@ export const coercePlaylist = (v: unknown): Playlist | null => {
     const inOrder = new Set(pl.itemIds)
     const seps = v.separators
       .filter(isRecord)
-      .map((raw) => ({ id: str(raw.id), name: str(raw.name, 'Section') }))
+      .map((raw) => ({ id: str(raw.id), name: str(raw.name, tr('Section')) }))
       .filter((sep) => sep.id !== '' && inOrder.has(sep.id))
     if (seps.length) pl.separators = seps
   }
@@ -525,7 +526,7 @@ export const coercePlaylistFolder = (v: unknown): PlaylistFolder | null => {
   if (!isRecord(v)) return null
   const folder: PlaylistFolder = {
     id: str(v.id) || makeId(),
-    name: str(v.name, 'Untitled folder'),
+    name: str(v.name, tr('Untitled folder')),
     parentId: nullableStr(v.parentId)
   }
   if (typeof v.position === 'number' && Number.isFinite(v.position)) folder.position = v.position
@@ -536,7 +537,7 @@ export const coerceFolder = (v: unknown): Folder | null => {
   if (!isRecord(v)) return null
   return {
     id: str(v.id) || makeId(),
-    name: str(v.name, 'Untitled folder'),
+    name: str(v.name, tr('Untitled folder')),
     parentId: nullableStr(v.parentId)
   }
 }
@@ -546,13 +547,13 @@ export const coerceTheme = (v: unknown): Theme | null => {
   const now = Date.now()
   const theme: Theme = {
     id: str(v.id) || makeId(),
-    name: str(v.name, 'Untitled theme'),
+    name: str(v.name, tr('Untitled theme')),
     system: bool(v.system, false),
     active: bool(v.active, true),
     background: coerceBackground(v.background),
     textStyle: coerceTextStyle(v.textStyle),
     layers: arr(v.layers).map(coerceLayer).filter(notNull),
-    sampleText: str(v.sampleText, 'This is a line of text'),
+    sampleText: str(v.sampleText, tr('This is a line of text')),
     createdAt: num(v.createdAt, now),
     updatedAt: num(v.updatedAt, now)
   }
@@ -653,7 +654,7 @@ const coerceSession = (v: unknown): Session | null => {
   if (!isRecord(v)) return null
   const s: Session = {
     id: str(v.id) || makeId(),
-    name: str(v.name, 'Untitled session'),
+    name: str(v.name, tr('Untitled session')),
     duration: clamp(num(v.duration, 300), 0, 86_400),
     triggered: bool(v.triggered, false)
   }
@@ -739,7 +740,7 @@ export const coerceSchedule = (v: unknown): Schedule | null => {
   }
   return {
     id: str(v.id) || makeId(),
-    name: str(v.name, 'Untitled schedule'),
+    name: str(v.name, tr('Untitled schedule')),
     sessions,
     // Absent is the Session timer, null is none.
     ...(v.timerId === null ? { timerId: null } : str(v.timerId) ? { timerId: str(v.timerId) } : {}),
@@ -755,7 +756,7 @@ export const coerceTemplate = (v: unknown): TextTemplate | null => {
   const sc = isRecord(v.scripture) ? v.scripture : {}
   const tpl: TextTemplate = {
     id: str(v.id) || makeId(),
-    name: str(v.name, 'Untitled template'),
+    name: str(v.name, tr('Untitled template')),
     initials: str(v.initials, 'Un').slice(0, 2),
     color: str(v.color, '#4f46e5'),
     processing: oneOf(v.processing, PROCESSINGS, 'simple'),
@@ -806,7 +807,7 @@ export const coerceLayout = (v: unknown): DisplayLayout | null => {
   if (!isRecord(v)) return null
   return {
     id: str(v.id) || makeId(),
-    name: str(v.name, 'Untitled layout'),
+    name: str(v.name, tr('Untitled layout')),
     target: oneOf(v.target, ['scripture', 'notes'] as const, 'scripture'),
     preset: oneOf(v.preset, ['lower', 'full', 'custom'] as const, 'custom'),
     background: coerceBackground(v.background),
@@ -927,7 +928,7 @@ export const coerceStageLayout = (v: unknown): StageLayout | null => {
   const size = readSize(v.size)
   const layout: StageLayout = {
     id: str(v.id) || makeId(),
-    name: str(v.name).trim() || 'Untitled layout',
+    name: str(v.name).trim() || tr('Untitled layout'),
     background: str(v.background).trim() || '#000000',
     objects: arr(v.objects)
       .map((o) => coerceStageObject(o, sizeOf({ size })))
@@ -1110,11 +1111,11 @@ export class DocumentError extends Error {
 }
 
 const parsePayload = (kind: AutoSermonDocKind, raw: unknown): DocumentBody => {
-  if (!isRecord(raw)) throw new DocumentError('The document body is missing or damaged.')
+  if (!isRecord(raw)) throw new DocumentError(tr('The document body is missing or damaged.'))
   switch (kind) {
     case 'service': {
       const playlist = coercePlaylist(raw.playlist)
-      if (!playlist) throw new DocumentError('This service file has no playlist.')
+      if (!playlist) throw new DocumentError(tr('This service file has no playlist.'))
       const service: ServiceDocument = {
         playlist,
         items: arr(raw.items).map(coerceItem).filter(notNull),
@@ -1126,34 +1127,34 @@ const parsePayload = (kind: AutoSermonDocKind, raw: unknown): DocumentBody => {
     }
     case 'item': {
       const item = coerceItem(raw.item)
-      if (!item) throw new DocumentError('This item file has no item.')
+      if (!item) throw new DocumentError(tr('This item file has no item.'))
       return { kind, item: { item, themes: arr(raw.themes).map(coerceTheme).filter(notNull) } }
     }
     case 'theme': {
       const theme = coerceTheme(raw.theme ?? raw)
-      if (!theme) throw new DocumentError('This theme file has no theme.')
+      if (!theme) throw new DocumentError(tr('This theme file has no theme.'))
       return { kind, theme }
     }
     case 'template': {
       // A file may carry a list; older ones carry exactly one.
       const many = arr(raw.templates).map(coerceTemplate).filter(notNull)
       const template = coerceTemplate(raw.template ?? raw) ?? many[0]
-      if (!template) throw new DocumentError('This template file has no template.')
+      if (!template) throw new DocumentError(tr('This template file has no template.'))
       return { kind, template, templates: many.length > 0 ? many : [template] }
     }
     case 'schedule': {
       const schedule = coerceSchedule(raw.schedule ?? raw)
-      if (!schedule) throw new DocumentError('This schedule file has no schedule.')
+      if (!schedule) throw new DocumentError(tr('This schedule file has no schedule.'))
       return { kind, schedule }
     }
     case 'layout': {
       const layout = coerceLayout(raw.layout ?? raw)
-      if (!layout) throw new DocumentError('This layout file has no layout.')
+      if (!layout) throw new DocumentError(tr('This layout file has no layout.'))
       return { kind, layout }
     }
     case 'bible': {
       const translation = coerceBibleTranslation(raw.translation)
-      if (!translation) throw new DocumentError('This translation file is damaged.')
+      if (!translation) throw new DocumentError(tr('This translation file is damaged.'))
       const verses = arr(raw.verses).reduce<BibleDocument['verses']>((acc, row) => {
         if (!isRecord(row)) return acc
         const text = str(row.t)
@@ -1161,7 +1162,7 @@ const parsePayload = (kind: AutoSermonDocKind, raw: unknown): DocumentBody => {
         acc.push({ b: num(row.b, 1), c: num(row.c, 1), v: num(row.v, 1), t: text })
         return acc
       }, [])
-      if (verses.length === 0) throw new DocumentError('This translation file has no verses.')
+      if (verses.length === 0) throw new DocumentError(tr('This translation file has no verses.'))
       return {
         kind,
         bible: { translation, books: arr(raw.books).map(coerceBibleBook).filter(notNull), verses }
@@ -1266,7 +1267,7 @@ const readAt = async (handle: FileHandle, at: number, length: number): Promise<B
   let got = 0
   while (got < length) {
     const { bytesRead } = await handle.read(out, got, length - got, at + got)
-    if (bytesRead <= 0) throw new ZipError('The archive ends early.')
+    if (bytesRead <= 0) throw new ZipError(tr('The archive ends early.'))
     got += bytesRead
   }
   return out
@@ -1277,7 +1278,7 @@ const writeAt = async (handle: FileHandle, at: number, data: Uint8Array): Promis
   let done = 0
   while (done < data.length) {
     const { bytesWritten } = await handle.write(data, done, data.length - done, at + done)
-    if (bytesWritten <= 0) throw new Error('The disk is full.')
+    if (bytesWritten <= 0) throw new Error(tr('The disk is full.'))
     done += bytesWritten
   }
 }
@@ -1285,7 +1286,7 @@ const writeAt = async (handle: FileHandle, at: number, data: Uint8Array): Promis
 /** A 64-bit size or offset; nothing on a disk is past 2^53. */
 const readU64 = (buf: Buffer, at: number): number => {
   const value = buf.readBigUInt64LE(at)
-  if (value > BigInt(Number.MAX_SAFE_INTEGER)) throw new ZipError('A size in the archive is out of range.')
+  if (value > BigInt(Number.MAX_SAFE_INTEGER)) throw new ZipError(tr('A size in the archive is out of range.'))
   return Number(value)
 }
 
@@ -1303,7 +1304,7 @@ const extraField = (extra: Buffer, id: number): Buffer | null => {
 const readZipEntries = async (handle: FileHandle, fileSize: number): Promise<Map<string, ZipEntry>> => {
   // The end record is the last 22 bytes, unless a comment of up to 64 KB follows it.
   const tailLength = Math.min(fileSize, 22 + ZIP16_MAX)
-  if (tailLength < 22) throw new ZipError('Too short to be an archive.')
+  if (tailLength < 22) throw new ZipError(tr('Too short to be an archive.'))
   const tailAt = fileSize - tailLength
   const tail = await readAt(handle, tailAt, tailLength)
   let end = -1
@@ -1313,7 +1314,7 @@ const readZipEntries = async (handle: FileHandle, fileSize: number): Promise<Map
       break
     }
   }
-  if (end < 0) throw new ZipError('The archive has no end record.')
+  if (end < 0) throw new ZipError(tr('The archive has no end record.'))
   let count = tail.readUInt16LE(end + 10)
   let directorySize = tail.readUInt32LE(end + 12)
   let directoryAt = tail.readUInt32LE(end + 16)
@@ -1323,21 +1324,21 @@ const readZipEntries = async (handle: FileHandle, fileSize: number): Promise<Map
     const locator = locatorAt >= 0 ? await readAt(handle, locatorAt, 20) : null
     if (locator && locator.readUInt32LE(0) === ZIP64_LOCATOR) {
       const record = await readAt(handle, readU64(locator, 8), 56)
-      if (record.readUInt32LE(0) !== ZIP64_END) throw new ZipError('The Zip64 end record is missing.')
+      if (record.readUInt32LE(0) !== ZIP64_END) throw new ZipError(tr('The Zip64 end record is missing.'))
       count = readU64(record, 32)
       directorySize = readU64(record, 40)
       directoryAt = readU64(record, 48)
     }
   }
   if (directorySize > MAX_DIRECTORY_BYTES || directoryAt + directorySize > fileSize) {
-    throw new ZipError('The archive directory is out of range.')
+    throw new ZipError(tr('The archive directory is out of range.'))
   }
   const directory = await readAt(handle, directoryAt, directorySize)
   const entries = new Map<string, ZipEntry>()
   let at = 0
   for (let i = 0; i < count; i += 1) {
     if (at + 46 > directory.length || directory.readUInt32LE(at) !== ZIP_CENTRAL) {
-      throw new ZipError('The archive directory is damaged.')
+      throw new ZipError(tr('The archive directory is damaged.'))
     }
     const flags = directory.readUInt16LE(at + 8)
     let packed = directory.readUInt32LE(at + 20)
@@ -1349,17 +1350,17 @@ const readZipEntries = async (handle: FileHandle, fileSize: number): Promise<Map
     const nameAt = at + 46
     const extraAt = nameAt + nameLength
     const next = extraAt + extraLength + commentLength
-    if (next > directory.length) throw new ZipError('The archive directory is damaged.')
+    if (next > directory.length) throw new ZipError(tr('The archive directory is damaged.'))
     const nameBytes = directory.subarray(nameAt, extraAt)
     // Without the UTF-8 flag each byte is one character, which is how fflate read them.
     const name = flags & ZIP_UTF8 ? nameBytes.toString('utf8') : nameBytes.toString('latin1')
     // Each value too large for its field is in the Zip64 field instead, in this order.
     if (size === ZIP32_MAX || packed === ZIP32_MAX || header === ZIP32_MAX) {
       const wide = extraField(directory.subarray(extraAt, extraAt + extraLength), ZIP64_EXTRA)
-      if (!wide) throw new ZipError('A Zip64 size is missing.')
+      if (!wide) throw new ZipError(tr('A Zip64 size is missing.'))
       let k = 0
       const take = (): number => {
-        if (k + 8 > wide.length) throw new ZipError('A Zip64 size is missing.')
+        if (k + 8 > wide.length) throw new ZipError(tr('A Zip64 size is missing.'))
         k += 8
         return readU64(wide, k - 8)
       }
@@ -1384,20 +1385,20 @@ const readZipEntries = async (handle: FileHandle, fileSize: number): Promise<Map
 /** Where an entry's bytes start, past its local header. */
 const entryStart = async (handle: FileHandle, entry: ZipEntry): Promise<number> => {
   if (entry.encrypted || (entry.method !== 0 && entry.method !== 8)) {
-    throw new ZipError(`${entry.name} uses an unsupported compression method.`)
+    throw new ZipError(tr('{name} uses an unsupported compression method.', { name: entry.name }))
   }
   const local = await readAt(handle, entry.header, 30)
-  if (local.readUInt32LE(0) !== ZIP_LOCAL) throw new ZipError(`The header of ${entry.name} is missing.`)
+  if (local.readUInt32LE(0) !== ZIP_LOCAL) throw new ZipError(tr('The header of {name} is missing.', { name: entry.name }))
   return entry.header + 30 + local.readUInt16LE(26) + local.readUInt16LE(28)
 }
 
 /** One entry whole, its checksum checked; never more than `limit` bytes. */
 const readZipEntry = async (handle: FileHandle, entry: ZipEntry, limit: number): Promise<Buffer> => {
-  if (entry.size > limit || entry.packed > limit) throw new ZipError(`${entry.name} is too large to hold.`)
+  if (entry.size > limit || entry.packed > limit) throw new ZipError(tr('{name} is too large to hold.', { name: entry.name }))
   const raw = await readAt(handle, await entryStart(handle, entry), entry.packed)
   // The size the directory gives caps the inflating: a few bytes that unpack to gigabytes stop there.
   const data = entry.method === 0 ? raw : await inflateRawAsync(raw, { maxOutputLength: Math.max(1, entry.size) })
-  if (data.length !== entry.size || crc32(data) !== entry.crc) throw new ZipError(`${entry.name} is damaged.`)
+  if (data.length !== entry.size || crc32(data) !== entry.crc) throw new ZipError(tr('{name} is damaged.', { name: entry.name }))
   return data
 }
 
@@ -1430,7 +1431,7 @@ const unpackZipFile = async (file: string, entry: ZipEntry, dest: string): Promi
       transform(chunk: Buffer, _encoding, done) {
         size += chunk.length
         if (size > entry.size) {
-          done(new ZipError(`${entry.name} is damaged.`))
+          done(new ZipError(tr('{name} is damaged.', { name: entry.name })))
           return
         }
         crc = crc32(chunk, crc)
@@ -1442,7 +1443,7 @@ const unpackZipFile = async (file: string, entry: ZipEntry, dest: string): Promi
     if (entry.method === 8) await pipeline(input, createInflateRaw(), tap, createWriteStream(dest))
     else await pipeline(input, tap, createWriteStream(dest))
   }
-  if (size !== entry.size || crc !== entry.crc) throw new ZipError(`${entry.name} is damaged.`)
+  if (size !== entry.size || crc !== entry.crc) throw new ZipError(tr('{name} is damaged.', { name: entry.name }))
   return hash.digest('hex')
 }
 
@@ -1524,7 +1525,7 @@ export class ZipWriter {
   /** Gives the entry's header its checksum and sizes, and lists it for the directory. */
   private async end(record: ZipRecord): Promise<void> {
     if (!record.wide && (record.size >= ZIP32_MAX || record.packed >= ZIP32_MAX)) {
-      throw new Error(`${record.name.toString('utf8')} is too large for the archive.`)
+      throw new Error(tr('{name} is too large for the archive.', { name: record.name.toString('utf8') }))
     }
     const fields = Buffer.alloc(12)
     fields.writeUInt32LE(record.crc, 0)
@@ -1580,7 +1581,7 @@ export class ZipWriter {
     }
     if (record.size !== size) {
       this.at = record.header
-      throw new UnreadableFile('The file changed while it was read.')
+      throw new UnreadableFile(tr('The file changed while it was read.'))
     }
     record.packed = record.size
     await this.end(record)
@@ -1733,31 +1734,31 @@ function jsonBytes(value: unknown): AsyncGenerator<Buffer> {
 /* ------------------------------------------------------------- read/write */
 
 /** Said of any document whose parts are missing or unreadable. */
-const DAMAGED = 'This AutoSermon document is damaged.'
+const damaged = (): string => tr('This AutoSermon document is damaged.')
 
 const decodeJson = (bytes: Uint8Array): unknown => {
   try {
     return JSON.parse(strFromU8(bytes)) as unknown
   } catch {
-    throw new DocumentError(DAMAGED)
+    throw new DocumentError(damaged())
   }
 }
 
 const validateManifest = (raw: unknown): DocumentManifest => {
-  if (!isRecord(raw)) throw new DocumentError('This is not an AutoSermon document.')
+  if (!isRecord(raw)) throw new DocumentError(tr('This is not an AutoSermon document.'))
   if (raw.app !== 'AutoSermon') {
-    throw new DocumentError('This file was not created by AutoSermon.')
+    throw new DocumentError(tr('This file was not created by AutoSermon.'))
   }
   const format = num(raw.format, 0)
-  if (format < 1) throw new DocumentError(DAMAGED)
+  if (format < 1) throw new DocumentError(damaged())
   if (format > FORMAT_VERSION) {
     throw new DocumentError(
-      'This document was made by a newer version of AutoSermon. Update AutoSermon to open it.'
+      tr('This document was made by a newer version of AutoSermon. Update AutoSermon to open it.')
     )
   }
   const kind = raw.kind
   if (typeof kind !== 'string' || !(kind in DOC_EXTENSIONS)) {
-    throw new DocumentError('This kind of AutoSermon document cannot be opened.')
+    throw new DocumentError(tr('This kind of AutoSermon document cannot be opened.'))
   }
   const manifest: DocumentManifest = {
     app: 'AutoSermon',
@@ -1794,12 +1795,12 @@ export const readDocument = async (file: string): Promise<ReadDocumentResult> =>
   let fileSize: number
   try {
     const info = await stat(file)
-    if (!info.isFile()) throw new DocumentError('That path is not a file.')
+    if (!info.isFile()) throw new DocumentError(tr('That path is not a file.'))
     fileSize = info.size
     handle = await open(file, 'r')
   } catch (err) {
     if (err instanceof DocumentError) throw err
-    throw new DocumentError(`Could not read “${basename(file)}”: ${(err as Error).message}`)
+    throw new DocumentError(tr('Could not read “{file}”: {reason}', { file: basename(file), reason: (err as Error).message }))
   }
 
   let entries: Map<string, ZipEntry>
@@ -1809,15 +1810,15 @@ export const readDocument = async (file: string): Promise<ReadDocumentResult> =>
     try {
       entries = await readZipEntries(handle, fileSize)
     } catch {
-      throw new DocumentError(`“${basename(file)}” is not a readable AutoSermon document.`)
+      throw new DocumentError(tr('“{file}” is not a readable AutoSermon document.', { file: basename(file) }))
     }
 
     const manifestEntry = entries.get('manifest.json')
-    if (!manifestEntry) throw new DocumentError('This is not an AutoSermon document.')
+    if (!manifestEntry) throw new DocumentError(tr('This is not an AutoSermon document.'))
     manifest = validateManifest(decodeJson(await readPart(handle, manifestEntry)))
 
     const payloadEntry = entries.get('payload.json')
-    if (!payloadEntry) throw new DocumentError(DAMAGED)
+    if (!payloadEntry) throw new DocumentError(damaged())
     body = parsePayload(manifest.kind, decodeJson(await readPart(handle, payloadEntry)))
   } finally {
     await handle.close().catch(() => undefined)
@@ -1862,11 +1863,11 @@ export const readDocument = async (file: string): Promise<ReadDocumentResult> =>
 
 /** The manifest or the payload, whole. */
 const readPart = async (handle: FileHandle, entry: ZipEntry): Promise<Uint8Array> => {
-  if (entry.size > MAX_PART_BYTES) throw new DocumentError('That document is too large to open.')
+  if (entry.size > MAX_PART_BYTES) throw new DocumentError(tr('That document is too large to open.'))
   try {
     return await readZipEntry(handle, entry, MAX_PART_BYTES)
   } catch {
-    throw new DocumentError(DAMAGED)
+    throw new DocumentError(damaged())
   }
 }
 
@@ -1902,7 +1903,7 @@ const writeAll = async (handle: FileHandle, text: string): Promise<void> => {
   let at = 0
   while (at < bytes.length) {
     const { bytesWritten } = await handle.write(bytes, at, bytes.length - at)
-    if (bytesWritten <= 0) throw new Error('The disk is full.')
+    if (bytesWritten <= 0) throw new Error(tr('The disk is full.'))
     at += bytesWritten
   }
 }
@@ -2128,7 +2129,7 @@ export const writeDocument = async (
       if (located) {
         const info = await stat(located.path).catch(() => null)
         try {
-          if (!info?.isFile()) throw new UnreadableFile('The file is not there.')
+          if (!info?.isFile()) throw new UnreadableFile(tr('The file is not there.'))
           await zip.addFile(`assets/${nameOf(located.file, id)}`, located.path, info.size)
           listed(located, info.size)
         } catch (err) {

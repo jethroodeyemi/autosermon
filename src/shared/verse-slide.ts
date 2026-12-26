@@ -18,6 +18,8 @@
  *
  * Pure: ProgramView draws it, the web display serves it, and the tests read it here.
  */
+import { tr } from './i18n'
+import { shownRef } from './book-name'
 import type {
   AiNote,
   Layer,
@@ -60,8 +62,11 @@ export const verseWords = (verses: Scripture['verses'], numbers: VerseNumberStyl
     .join(' ')
 
 /** The reference as the screen shows it: a licensed translation always names itself. */
-export const referenceWords = (content: Pick<Scripture, 'ref' | 'translation' | 'licensed'>, showTranslation: boolean): string =>
-  `${content.ref}${showTranslation || content.licensed ? ` (${content.translation})` : ''}`
+export const referenceWords = (
+  content: Pick<Scripture, 'ref' | 'translation' | 'licensed'> & Partial<Pick<Scripture, 'verses'>>,
+  showTranslation: boolean
+): string =>
+  `${shownRef(content.ref, content.verses)}${showTranslation || content.licensed ? ` (${content.translation})` : ''}`
 
 /** A box of words for the theme to set, on a slide of the theme's own size. */
 const boxIn = (theme: Theme) => (id: string, name: string, text: string, rect: Layer['rect']): TextLayer => ({
@@ -173,10 +178,10 @@ export function verseSlide(content: Scripture, theme: Theme, options: VerseOptio
 
 /** What an AI note is, as a theme's Title box shows it over the note: "Key point". */
 export const NOTE_LABEL: Record<AiNote['type'], string> = {
-  point: 'Key point',
-  quote: 'Quote',
-  application: 'Application',
-  summary: 'Summary'
+  get point() { return tr('Key point') },
+  get quote() { return tr('Quote') },
+  get application() { return tr('Application') },
+  get summary() { return tr('Summary') }
 }
 
 /**

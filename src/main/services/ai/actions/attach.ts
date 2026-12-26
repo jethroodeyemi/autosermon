@@ -8,6 +8,7 @@
  * items, which the operator has to ask for — and the model is told they are
  * there. The path on disk stays here; the model sees an attachment id.
  */
+import { tr } from '../../../../shared/i18n'
 import { stat } from 'node:fs/promises'
 import { basename, extname } from 'node:path'
 import type { AssistantAttachment } from '@shared/types'
@@ -57,21 +58,21 @@ export const intakeAttachments = async (ctx: ServiceContext, scope: Conversation
     const id = `att-${scope.attachments.length + 1}`
     const refuse = (error: string): void => void out.push({ id: `refused-${out.length + 1}`, name, kind, error })
     if (kind === 'other') {
-      refuse('This kind of file cannot be used. Attach a picture, video, audio, a presentation or a document.')
+      refuse(tr('This kind of file cannot be used. Attach a picture, video, audio, a presentation or a document.'))
       continue
     }
     try {
       const info = await stat(path)
       if (!info.isFile()) {
-        refuse('That is a folder, not a file.')
+        refuse(tr('That is a folder, not a file.'))
         continue
       }
       if (info.size > MAX_BYTES) {
-        refuse('That file is too large.')
+        refuse(tr('That file is too large.'))
         continue
       }
     } catch {
-      refuse('That file could not be read.')
+      refuse(tr('That file could not be read.'))
       continue
     }
     const held: HeldAttachment = { id, name, path, kind }
@@ -85,7 +86,7 @@ export const intakeAttachments = async (ctx: ServiceContext, scope: Conversation
       try {
         const [asset] = await ctx.invoke('media:import', [path])
         if (!asset) {
-          refuse('It could not be imported into the media library.')
+          refuse(tr('It could not be imported into the media library.'))
           continue
         }
         held.assetId = asset.id
@@ -102,7 +103,7 @@ export const intakeAttachments = async (ctx: ServiceContext, scope: Conversation
           thumb = asset.thumb
         }
       } catch (err) {
-        refuse(`It could not be imported: ${err instanceof Error ? err.message : String(err)}`)
+        refuse(tr('It could not be imported: {reason}', { reason: err instanceof Error ? err.message : String(err) }))
         continue
       }
     }

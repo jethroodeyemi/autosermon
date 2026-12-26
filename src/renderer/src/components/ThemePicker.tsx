@@ -10,6 +10,8 @@
  * boxes, each shown on a picture of the theme, for a look's Verse and
  * Reference (ProPresenter's Bible mapping).
  */
+import { shownName } from '@/lib/shownName'
+import { tr } from '@shared/i18n'
 import React, { useMemo } from 'react'
 import type { Id, Slide, Theme, ThemeCategory, ThemeTextSlot } from '@shared/types'
 import { themesByCategory } from '@shared/theme-categories'
@@ -64,7 +66,7 @@ export const themeMenuItems = (o: ThemeMenuOptions): MenuItemSpec[] => {
       }))
     })
   }
-  if (groups.length === 0) items.push({ label: 'No themes', disabled: true })
+  if (groups.length === 0) items.push({ label: tr('No themes'), disabled: true })
   return items
 }
 
@@ -93,7 +95,7 @@ export const ThemeSelect: React.FC<
   const list = themes ?? library
   const { menu, openUnder } = useMenu()
   const chosen = value ? list.find((t) => t.id === value) : undefined
-  const label = chosen?.name ?? none ?? 'None'
+  const label = chosen?.name ?? none ?? tr('None')
   return (
     <>
       <button
@@ -192,7 +194,7 @@ export const BoxSelect: React.FC<
   const { menu, openUnder } = useMenu()
   const sample = useMemo(() => themeSampleSlide(theme), [theme])
   const slots = themeSlots(theme).filter((slot) => slot.id !== omit)
-  const label = shown ? shown.name : 'None'
+  const label = shown ? shownName(shown.name) : tr('None')
   return (
     <>
       <button
@@ -206,16 +208,16 @@ export const BoxSelect: React.FC<
           openUnder(
             e,
             [
-              ...(allowNone ? [{ label: 'None', checked: shown === null, onSelect: () => onChange(null) }] : []),
+              ...(allowNone ? [{ label: tr('None'), checked: shown === null, onSelect: () => onChange(null) }] : []),
               ...slots.map(
                 (slot): MenuItemSpec => ({
                   label: (
                     <span style={{ display: 'flex', alignItems: 'center', gap: 8, lineHeight: 1.2 }} data-box={slot.id}>
                       <BoxThumb theme={theme} slot={slot} sample={sample} />
-                      <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{slot.name}</span>
+                      <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{shownName(slot.name)}</span>
                     </span>
                   ),
-                  title: slot.name,
+                  title: shownName(slot.name),
                   tall: true,
                   checked: shown?.id === slot.id,
                   onSelect: () => onChange(slot.id)

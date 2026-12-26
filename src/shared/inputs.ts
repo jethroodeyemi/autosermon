@@ -7,6 +7,7 @@
  * name when it opens it. Two identical cameras share a name, so an input also
  * keeps which of them it is.
  */
+import { tr } from './i18n'
 import type { AudioInput, VideoInput, VideoInputCamera, VideoInputPicture, VideoInputResolution } from './types'
 import { coerceFraming } from './framing'
 
@@ -99,7 +100,7 @@ const coerceVideoInput = (v: unknown, i: number): VideoInput | null => {
   const resolution = VIDEO_INPUT_RESOLUTIONS.includes(v.resolution as VideoInputResolution) ? (v.resolution as VideoInputResolution) : 'auto'
   return {
     id,
-    name: text(v.name) || `Video input ${i + 1}`,
+    name: text(v.name) || tr('Video input {n}', { n: i + 1 }),
     device: text(v.device),
     ...deviceIndex(v.deviceIndex),
     resolution,
@@ -115,7 +116,7 @@ const coerceAudioInput = (v: unknown, i: number): AudioInput | null => {
   if (!isRecord(v)) return null
   const id = text(v.id)
   if (!id) return null
-  return { id, name: text(v.name) || `Audio input ${i + 1}`, device: text(v.device), ...deviceIndex(v.deviceIndex) }
+  return { id, name: text(v.name) || tr('Audio input {n}', { n: i + 1 }), device: text(v.device), ...deviceIndex(v.deviceIndex) }
 }
 
 /** The inputs as settings keep them: every entry whole, each id once, a sound input that has gone let go of. */

@@ -5,11 +5,13 @@
  * selectors; all mutation goes through the actions here so IPC round-trips and
  * optimistic UI stay in one place.
  */
+import { appLanguage, tr } from '@shared/i18n'
 import { create, type StoreApi } from 'zustand'
 import { subscribeWithSelector } from 'zustand/middleware'
 import { signedOutAccount, type AccountState } from '@shared/entitlements'
 import { segmentSings, segmentSpeaks } from '@shared/types'
 import { itemSize, slidesInSize, withSize } from '@shared/sizes'
+import { speak } from '@/lib/language'
 import { newSlideTheme, themeById, themeItemSlide, themeNewSlides } from '@/lib/theme'
 import type {
   AiToolResult,
@@ -463,9 +465,13 @@ const heardLastChapter = (ref: string, before: string | undefined): void => {
  * "Ezra 3:5". The chapter and verse stay as typed.
  */
 export const withBookName = (typed: string, book: string): string => {
-  const m = /^\s*((?:[1-3]\s*)?[A-Za-z][A-Za-z\s.']*?)\s*(\d[\s\S]*)?$/.exec(typed)
+  const m = /^\s*((?:[1-5]\.?\s*)?\p{L}[\p{L}\p{M}\s.'’-]*?)\s*(\d[\s\S]*)?$/u.exec(typed.replace(/[ªº°]/g, '. ').normalize('NFKC'))
   if (!m) return typed.trim()
-  return m[2] ? `${book} ${m[2].trim()}` : book
+  if (!m[2]) return book
+  if (/^[\d\s:.–-]+$|:.*,/.test(m[2])) return `${book} ${m[2].trim()}`
+  // Written another way in another language: "3장 16절", "3,16-18".
+  const [chapter, verse, end] = m[2].match(/\d+/g) ?? []
+  return `${book} ${chapter}${verse ? `:${verse}` : ''}${end ? `-${end}` : ''}`
 }
 
 /** The pages the desk opens on again. Settings is not one: it is visited, not worked in. */
@@ -977,6 +983,8 @@ export interface AppState {
   deleted: import('@shared/ipc').LibrarySnapshot['deleted']
 
   /* ----------------------------------------------- navigation / ui */
+  /** The language the pages are drawn in: they are drawn anew when it changes (App). */
+  language: string
   screen: Screen
   leftTab: LeftTab
   /** What the Library tab lists under its folders and playlists. */
@@ -1429,6 +1437,8 @@ export interface AppActions {
   cancelProPresenterSync: () => Promise<void>
 
   /* infra */
+  /** The app is in another language: what the main process says and this window holds is asked for again, and the pages drawn anew. */
+  takeLanguage: (code: string) => Promise<void>
   refreshServer: () => Promise<void>
   refreshProviders: (fresh?: boolean) => Promise<void>
 }
@@ -1666,6 +1676,7 @@ export const useStore = create<Store>()(
     timers: [],
     deleted: [],
 
+    language: appLanguage(),
     // Bible, not Service: a service starts with scripture on the screen, and
     // it is the tab an operator reaches for first.
     screen: 'verses',
@@ -2070,6 +2081,10 @@ export const useStore = create<Store>()(
           break
         case 'displays:changed':
           set({ displays: e.displays })
+          break
+        case 'language:changed':
+          speak(e)
+          void get().takeLanguage(e.code)
           break
         case 'settings:changed': {
           // A few settings are mirrored into the store so hot paths do not
@@ -2501,7 +2516,7 @@ export const useStore = create<Store>()(
       const made: ServiceItem = {
         id: newId(),
         kind: 'presentation',
-        name: 'Untitled presentation',
+        name: tr('Untitled presentation'),
         color: '#8b9cf5',
         slides: [],
         tags: [],
@@ -3082,6 +3097,9 @@ export const useStore = create<Store>()(
 
     async newTranscriptSession() {
       await api()['transcribe:newSession']()
+      // What went up by itself was decided on words that are gone with it.
+      autoLivedAt.clear()
+      decisionOrder.delete(autoLivedAt)
       set({ transcript: [], detections: [], aiNotes: [], requests: [] })
     },
 
@@ -3302,7 +3320,7 @@ export const useStore = create<Store>()(
         set((s2) => ({
           assistantMessages: s2.assistantMessages.map((m) =>
             m.id === pendingId
-              ? { ...m, pending: false, text: `Could not reach the assistant. ${err instanceof Error ? err.message : ''}`.trim() }
+              ? { ...m, pending: false, text: tr('Could not reach the assistant. {reason}', { reason: err instanceof Error ? err.message : '' }).trim() }
               : m
           ),
           assistantBusy: false,
@@ -3332,7 +3350,7 @@ export const useStore = create<Store>()(
       } catch (err) {
         set((s2) => ({
           assistantMessages: s2.assistantMessages.map((m) =>
-            m.id === pendingId ? { ...m, pending: false, text: `Could not reach the assistant. ${err instanceof Error ? err.message : ''}`.trim() } : m
+            m.id === pendingId ? { ...m, pending: false, text: tr('Could not reach the assistant. {reason}', { reason: err instanceof Error ? err.message : '' }).trim() } : m
           ),
           assistantBusy: false,
           assistantProgress: null
@@ -3343,7 +3361,7 @@ export const useStore = create<Store>()(
     stopAssistant() {
       if (!get().assistantBusy) return
       assistantStopped = true
-      set({ assistantProgress: 'Stopping…' })
+      set({ assistantProgress: tr('Stopping…') })
       void api()['ai:assistantStop'](get().assistantConversationId).catch(() => undefined)
     },
 
@@ -3391,6 +3409,20 @@ export const useStore = create<Store>()(
     },
 
     /* -------------------------------------------------------- infra */
+
+    async takeLanguage(code) {
+      const held = await Promise.all([
+        api()['program:displays']().then((displays) => ({ displays })),
+        api()['program:state']().then((program) => ({ program })),
+        api()['account:state']().then((account) => ({ account })),
+        api()['director:state']().then((director) => ({ director })),
+        api()['transcribe:status']().then((transcription) => ({ transcription })),
+        api()['stream:state']().then((stream) => ({ stream })),
+        get().refreshServer(),
+        get().refreshProviders()
+      ].map((asked: Promise<Partial<Store> | void>) => asked.catch(() => undefined)))
+      set(Object.assign({ language: code }, ...held) as Partial<Store>)
+    },
 
     async refreshServer() {
       set({ server: await api()['server:status']() })
@@ -3513,7 +3545,7 @@ async function followAssistant(conversationId: string, messageId: Id, first: Ass
     res = await window.autosermon['ai:assistantResult'](conversationId, results)
   }
   // A reply that is only a confirmation card needs no words: the card asks.
-  patch((m) => ({ ...m, pending: false, text: m.text || (m.confirm ? '' : assistantStopped ? 'Stopped.' : 'Done.') }))
+  patch((m) => ({ ...m, pending: false, text: m.text || (m.confirm ? '' : assistantStopped ? tr('Stopped.') : tr('Done.')) }))
   useStore.setState({ assistantBusy: false, assistantProgress: null })
 }
 

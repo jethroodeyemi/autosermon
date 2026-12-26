@@ -52,7 +52,8 @@ test.beforeAll(async () => {
       .__STORE__.getState()
       .setActivePlaylist(id)
   }, playlistId)
-  await h.page.waitForTimeout(400)
+  // The list is there once the window has read the new playlist, which a busy machine takes its time over.
+  await expect(h.page.locator('[data-library-region="bottom"]')).toHaveAttribute('data-shows', 'playlist')
 })
 
 test.afterAll(async () => {

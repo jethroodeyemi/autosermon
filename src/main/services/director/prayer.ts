@@ -27,6 +27,9 @@
  * that can be done without a model, but better than a blank screen.
  */
 
+import { folded, spaced, wordCount } from '@shared/words'
+import { heardWords, wordsHeard } from './heard-words'
+
 /** How God is addressed. The petition usually opens with one of these. */
 const ADDRESS =
   /\b(?:father|lord|god|jesus|christ|holy spirit|almighty|jehovah|yahweh|adonai|el shaddai|abba)\b/i
@@ -51,21 +54,27 @@ const RESPONSE = /^(?:amen|hallelujah|halleluyah|alleluia|yes lord|thank you jes
  * shows a wall of text nobody can read.
  */
 export const prayerPoints = (text: string): string[] => {
+  // The same shapes in another language are in heard-words.ts.
+  const said = heardWords()
   const sentences = text
     .replace(/\s+/g, ' ')
-    .split(/(?<=[.!?;])\s+|\s+(?=(?:father|lord|god|jesus|holy spirit)\b[, ])/i)
+    .split(said ? /(?<=[.!?;。！？；])\s*/ : /(?<=[.!?;])\s+|\s+(?=(?:father|lord|god|jesus|holy spirit)\b[, ])/i)
     .map((s) => s.trim())
     .filter(Boolean)
 
   const out: string[] = []
   for (const sentence of sentences) {
-    if (RESPONSE.test(sentence)) continue
-    if (INSTRUCTION.test(sentence)) continue
+    if (said ? said.response(sentence) : RESPONSE.test(sentence)) continue
+    if (said ? said.instruction(sentence) : INSTRUCTION.test(sentence)) continue
 
-    const words = sentence.split(/\s+/)
+    const words = wordsHeard(sentence)
     // Too short to be a point anybody can pray; too long to read off a wall
     // before it changes.
-    if (words.length < 4 || words.length > 34) continue
+    if (words < 4 || words > 34) continue
+    if (said) {
+      if (said.petition(sentence) && said.address(sentence)) out.push(sentence.replace(/^[,;，；\s]+/, '').replace(/[,;，；\s]+$/, ''))
+      continue
+    }
     if (!PETITION.test(sentence)) continue
     // Either God is addressed, or the petition is plainly aimed upward.
     if (!ADDRESS.test(sentence) && !/\bwe (?:ask|pray|declare|decree)\b/i.test(sentence)) continue
@@ -85,9 +94,8 @@ export const prayerPoints = (text: string): string[] => {
  */
 export const samePoint = (a: string, b: string): boolean => {
   const words = (s: string): string[] =>
-    s
-      .toLowerCase()
-      .replace(/[^a-z\s]/g, '')
+    folded(spaced(s))
+      .replace(/[^\p{L}\p{M}\s]/gu, '')
       .split(/\s+/)
       .filter(Boolean)
   const x = words(a)
@@ -122,7 +130,7 @@ export const readPoints = (value: unknown): string[] => {
     const text = typeof entry === 'string' ? entry : typeof (entry as { text?: unknown })?.text === 'string' ? (entry as { text: string }).text : ''
     const trimmed = text.replace(/\s+/g, ' ').trim()
     if (!trimmed) continue
-    const words = trimmed.split(' ').length
+    const words = wordCount(trimmed)
     // A point is a line, not a paragraph: anything longer cannot be read off a
     // wall in the time the room has to pray it.
     if (words < 2 || words > 16) continue

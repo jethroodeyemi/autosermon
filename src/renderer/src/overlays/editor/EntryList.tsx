@@ -8,6 +8,8 @@
  * right-click opens the entry's own menu, open or not. Themes come under
  * their categories' names, as every theme menu lists them.
  */
+import { tr } from '@shared/i18n'
+import { shownName } from '@/lib/shownName'
 import React, { useMemo, useRef, useState } from 'react'
 import type { Slide } from '@shared/types'
 import { CANVAS } from '@shared/defaults'
@@ -116,7 +118,7 @@ const EntryRowView: React.FC<EntryRowProps> = ({
   >
     <span className={s.slideRowLabel}>
       <span className="truncate">{name}</span>
-      {dirty && <span className={s.entryDirty} title="Unsaved changes" />}
+      {dirty && <span className={s.entryDirty} title={tr('Unsaved changes')} />}
     </span>
     {/* The frame the thumbnail's text fit watches to know when it is near view (SlideView deferFit). */}
     <span className={cx(s.thumb, s.entryThumb, on && s.thumbOn)} data-fit-cell="">
@@ -189,8 +191,8 @@ const EntryListView: React.FC<EntryListProps> = ({
           return (
             <React.Fragment key={entry.id}>
               {heads && (
-                <div className={s.entryGroup} data-editor-group={entry.group} title={entry.group}>
-                  {entry.group}
+                <div className={s.entryGroup} data-editor-group={entry.group} title={shownName(entry.group ?? '')}>
+                  {shownName(entry.group ?? '')}
                 </div>
               )}
               <EntryRowItem

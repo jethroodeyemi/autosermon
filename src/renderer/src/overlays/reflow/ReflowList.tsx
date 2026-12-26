@@ -11,6 +11,8 @@
  * A row is drawn again only when its own slide, number or group run change:
  * typing on one slide redraws that row and no other.
  */
+import { tr } from '@shared/i18n'
+import { shownName } from '@/lib/shownName'
 import React, { useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { Slide } from '@shared/types'
 import { cx } from '@/components/ui'
@@ -80,11 +82,11 @@ const RowView: React.FC<RowProps> = ({
 }) => {
   const words = wordsOf(slide)
   const boxless = mainBox(slide) === null
-  const label = `Slide ${index + 1} text`
+  const label = tr('Slide {number} text', { number: index + 1 })
   return (
     <div className={s.row} data-reflow-slide={slide.id} data-index={index}>
       <div className={s.gutter} style={slide.group ? { background: groupColor ?? 'var(--fg-ghost)' } : undefined} aria-hidden>
-        {runStart && <span className={s.gutterName}>{slide.group}</span>}
+        {runStart && <span className={s.gutterName}>{shownName(slide.group ?? '')}</span>}
       </div>
       <div className={s.body}>
         <div className={s.head}>
@@ -93,12 +95,12 @@ const RowView: React.FC<RowProps> = ({
             type="button"
             className={s.groupBtn}
             aria-haspopup="menu"
-            aria-label={`Group of slide ${index + 1}`}
-            title="Group"
+            aria-label={tr('Group of slide {number}', { number: index + 1 })}
+            title={tr('Group')}
             onMouseDown={(e) => e.preventDefault()}
             onClick={(e) => onGroupMenu(index, e)}
           >
-            <span className={cx(s.groupName, !slide.group && s.groupNone)}>{slide.group || 'No group'}</span>
+            <span className={cx(s.groupName, !slide.group && s.groupNone)}>{slide.group ? shownName(slide.group) : tr('No group')}</span>
             <span className={s.caret} aria-hidden>
               ▾
             </span>
@@ -110,7 +112,7 @@ const RowView: React.FC<RowProps> = ({
             data-reflow-field={slide.id}
             aria-label={label}
             value={words}
-            placeholder={boxless ? 'Type to add text' : undefined}
+            placeholder={boxless ? tr('Type to add text') : undefined}
             spellCheck
             rows={1}
             onChange={(e) => onWords(index, e.target.value)}
@@ -129,7 +131,7 @@ const RowView: React.FC<RowProps> = ({
             }}
           >
             {/* A last empty line shows in a field; drawn here too, so both are the same height. */}
-            {words.endsWith('\n') ? `${words}​` : words || (boxless ? 'Type to add text' : '')}
+            {words.endsWith('\n') ? `${words}​` : words || (boxless ? tr('Type to add text') : '')}
           </div>
         )}
       </div>

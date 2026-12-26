@@ -12,7 +12,12 @@
  * of lines, because that is how a congregation reads them off a wall: two lines
  * at a time, not one and not a whole verse.
  */
+import { tr } from '../../../shared/i18n'
+import { sectionInEnglish } from '../../../shared/section-names'
+import { headsSongs } from '../../../shared/service-names'
 import type { ServiceItem, Slide } from '@shared/types'
+import { wordCount } from '@shared/words'
+import { namesADay, serviceHeadingIn } from './other-words'
 import { canonicalGroup, makeItem, slidesFromChunks, type TextChunk } from '../importers'
 
 /** How many lyric lines share a slide unless the caller says otherwise. */
@@ -49,15 +54,17 @@ const NUMBERED = /^\s*(\d{1,2})\s*[.):]\s*(.*)$/
  * These stay with the lyric rather than becoming their own slide, but they do
  * mark a group, which is what colours the slide and gives it a hotkey.
  */
-const LABELLED = /^\s*([A-Za-z][A-Za-z &'-]{0,20})\s*:\s*(.*)$/
+const LABELLED = /^\s*([\p{L}][\p{L}\p{M}\d &'’-]{0,20})\s*[:：]\s*(.*)$/u
 
 /** Whether a line is a heading rather than something anybody sings. */
 const isHeading = (line: string): boolean => {
   const text = line.trim()
   if (!text) return false
   if (SHEET_HEADING.test(text)) return true
+  // "Coro" on its own is the song's chorus, not the choir's part of the service.
+  if (headsSongs(text) && sectionInEnglish(text) === text) return true
   // A title line is short and names a date or a service, not a lyric.
-  return text.split(/\s+/).length <= 9 && DATED_HEADING.test(text)
+  return text.split(/\s+/).length <= 9 && text.length <= 80 && (DATED_HEADING.test(text) || namesADay(text) || serviceHeadingIn(text) !== null)
 }
 
 /**
@@ -78,7 +85,7 @@ export const titleFromFirstLine = (line: string): string => {
   const words = text.split(/\s+/)
   // Long first lines make unreadable titles in a sidebar; six words is enough
   // to tell two songs apart.
-  return (words.length > 7 ? `${words.slice(0, 7).join(' ')}…` : text) || 'Untitled song'
+  return (words.length > 7 ? `${words.slice(0, 7).join(' ')}…` : text) || tr('Untitled song')
 }
 
 /**
@@ -212,7 +219,7 @@ export const songbookFromText = (
   tags: string[] = []
 ): SongbookImport => {
   const songs = splitSongs(text)
-  if (!songs.length) return { items: [], warnings: [`${source}: no songs could be read from that sheet.`] }
+  if (!songs.length) return { items: [], warnings: [`${source}: ${tr('no songs could be read from that sheet.')}`] }
 
   const items = songs.map((song) =>
     makeItem(song.title, 'song', songSlides(song.lines, perSlide), { tags: [...tags] })
@@ -253,8 +260,8 @@ export const looksLikeSongSheet = (text: string): boolean => {
    * that the sheet divides into several songs at all; the two ratios only rule
    * out documents that are plainly paragraphs of prose.
    */
-  const short = lines.filter((line) => line.split(/\s+/).length <= 14).length / lines.length
-  const sentences = lines.filter((line) => /[.!?]\s|[.!?]$/.test(line)).length / lines.length
+  const short = lines.filter((line) => wordCount(line) <= 14).length / lines.length
+  const sentences = lines.filter((line) => /[.!?]\s|[.!?]$|[。！？]/.test(line)).length / lines.length
 
   return short > 0.7 && sentences < 0.4 && splitSongs(text).length >= 3
 }

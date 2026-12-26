@@ -8,6 +8,7 @@
  * most looks are at the part of the picture around them, drawn larger, so a
  * preacher small in a wide shot is still found every time.
  */
+import { tr } from '@shared/i18n'
 import type { PersonBox } from '@shared/framing'
 import PersonWorker from './people.worker?worker'
 import type { FromWorker, ToWorker } from './people.worker'
@@ -33,7 +34,7 @@ export class Detector {
       this.worker.onmessage = (e: MessageEvent<FromWorker>): void => {
         const msg = e.data
         if (msg.type === 'ready') resolve()
-        else if (msg.type === 'failed') reject(new Error(msg.message))
+        else if (msg.type === 'failed') reject(new Error(msg.message ?? tr('This computer has no 3D graphics support')))
         else {
           const w = this.waiting.get(msg.id)
           this.waiting.delete(msg.id)
@@ -42,12 +43,12 @@ export class Detector {
           else w.reject(new Error(msg.message))
         }
       }
-      this.worker.onerror = (e: ErrorEvent): void => reject(new Error(e.message || 'The person detector stopped'))
+      this.worker.onerror = (e: ErrorEvent): void => reject(new Error(e.message || tr('The person detector stopped')))
     })
     void (async () => {
       // The detector is downloaded once, the first time anything looks for people.
       const files = await window.autosermon['stream:visionFiles']().catch(() => null)
-      if (!files) return failed(new Error('Could not download the person detector. Check the internet connection'))
+      if (!files) return failed(new Error(tr('Could not download the person detector. Check the internet connection')))
       const init: ToWorker = { type: 'init', loader: files.loader, wasm: files.wasm, model: files.model }
       this.worker.postMessage(init, [files.wasm, files.model])
     })()
@@ -64,7 +65,7 @@ export class Detector {
 
   close(): void {
     this.worker.terminate()
-    for (const w of this.waiting.values()) w.reject(new Error('The person detector stopped'))
+    for (const w of this.waiting.values()) w.reject(new Error(tr('The person detector stopped')))
     this.waiting.clear()
   }
 }

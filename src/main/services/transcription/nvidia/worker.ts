@@ -31,7 +31,10 @@ const SILENT_READ_MIN_SECONDS = 1
 export interface WorkerConfig {
   addonDir: string
   stream: { dir: string }
-  settle: { dir: string }
+  /** Left out for a language the settling model does not read: the stream's words settle as they are. */
+  settle?: { dir: string }
+  /** What is spoken, for a stream that hears more than English. */
+  language?: string
   threads: number
   settleThreads: number
   /** Silence after speech that closes a sentence. */
@@ -167,11 +170,100 @@ export const timedWords = (
  * exact repeat, and only one that began in that re-heard stretch.
  */
 export const withoutRepeat = (before: string, text: string): string => {
-  const key = (w: string): string => w.toLowerCase().replace(/[^a-z0-9']/g, '')
+  const key = (w: string): string => w.toLowerCase().replace(/[^\p{L}\p{M}\p{N}']/gu, '')
   const last = key(before.trim().split(/\s+/).pop() ?? '')
   const words = text.trim().split(/\s+/)
   if (last && words.length > 1 && key(words[0]) === last) return words.slice(1).join(' ')
   return text.trim()
+}
+
+/**
+ * The stream's words. Korean's come joined into one: the engine drops the
+ * spaces, which are still there among the tokens.
+ */
+export const streamed = (result: { text?: string; tokens?: string[] }): string => {
+  const text = String(result.text ?? '')
+  const tokens = /\p{Script=Hangul}/u.test(text) ? (result.tokens ?? []).join('') : ''
+  return (tokens.trim() ? tokens : text).replace(STRAY, '').replace(/\s+/g, ' ').trim()
+}
+
+/** Alphabets of no language offered here, which the multilingual stream now and then writes a run of over an unclear word. */
+const STRAY = /[\p{Script=Thai}\p{Script=Arabic}\p{Script=Hebrew}\p{Script=Devanagari}\p{Script=Bengali}\p{Script=Tamil}]+/gu
+
+/** Letters of Ukrainian and Belarusian, which Russian does not have. */
+const NOT_RUSSIAN = /[іїєґў]/iu
+
+/**
+ * Whether a reading is in letters `language` is not written in.
+ *
+ * The settling model takes the language of each stretch from its sound, and
+ * of a short one wrongly: "Isus i-a răspuns" came back as "Исюся распунс" in
+ * a Romanian sermon, and "Иисус отвечал" in Ukrainian in a Russian one. The
+ * stream is told the language, so its words are the ones to keep then.
+ */
+export const inOtherLetters = (text: string, language: string): boolean =>
+  language === 'ru'
+    ? NOT_RUSSIAN.test(text) || (/\p{Script=Latin}/u.test(text) && !/\p{Script=Cyrillic}/u.test(text))
+    : /[\p{Script=Cyrillic}\p{Script=Greek}]/u.test(text)
+
+/** How far back from where a sentence closed its pause is looked for, and how long a quiet makes one. */
+const PAUSE_WITHIN = 1.8
+const PAUSE_SECONDS = 0.16
+const PAUSE_STEP = 0.02
+/** Silence put before a stream's first words. At 0.5 s it still missed some; at 0 most sentences lost their first. */
+const LEAD_SECONDS = 1
+/** A phrase has ended once it has been quiet this long, and is worth reading from this length. */
+const PHRASE_QUIET = 0.3
+const PHRASE_MIN = 0.7
+/** Quieter than this, against the loudest of the phrase, is a pause (in power: 20 dB). */
+const PHRASE_DROP = 0.01
+const PHRASE_MIN_POWER = 1e-5
+
+/**
+ * Seconds from the end of `audio` back to the pause a sentence closed on: the
+ * latest place about as quiet as the quietest there is in its last moments.
+ *
+ * The multilingual stream says a sentence is over about a second after it is,
+ * and by then a reader is into the next one. Cut there, one sentence ended on
+ * the first words of the next ("...en todas maneras. Lo primero, si") and the
+ * next had lost them.
+ */
+export const backToPause = (audio: Float32Array): number => {
+  const step = Math.round(PAUSE_STEP * RATE)
+  const span = Math.round(PAUSE_SECONDS / PAUSE_STEP)
+  const start = Math.max(0, audio.length - Math.round(PAUSE_WITHIN * RATE))
+  const power: number[] = []
+  for (let at = start; at + step <= audio.length; at += step) {
+    let sum = 0
+    for (let i = at; i < at + step; i += 1) sum += audio[i] * audio[i]
+    power.push(sum / step)
+  }
+  if (power.length <= span) return 0
+  const quiet: number[] = []
+  for (let i = 0; i + span <= power.length; i += 1) quiet.push(Math.max(...power.slice(i, i + span)))
+  const least = Math.min(...quiet)
+  let best = quiet.length - 1
+  while (best > 0 && quiet[best] > least * 2 + 1e-9) best -= 1
+  // Silent to the end: the sentence closed in its pause, and is cut where it closed.
+  if (best === quiet.length - 1) return 0
+  return Math.max(0, (audio.length - start - (best + span / 2) * step) / RATE)
+}
+
+/** Whether `audio` is a phrase and the pause after it. */
+export const phraseEnded = (audio: Float32Array): boolean => {
+  const step = Math.round(0.05 * RATE)
+  const tail = Math.round(PHRASE_QUIET * RATE)
+  if (audio.length < tail + PHRASE_MIN * RATE) return false
+  let loudest = 0
+  let quietest = 0
+  for (let at = audio.length % step; at + step <= audio.length; at += step) {
+    let sum = 0
+    for (let i = at; i < at + step; i += 1) sum += audio[i] * audio[i]
+    const power = sum / step
+    if (at >= audio.length - tail) quietest = Math.max(quietest, power)
+    else loudest = Math.max(loudest, power)
+  }
+  return loudest >= PHRASE_MIN_POWER && quietest <= loudest * PHRASE_DROP
 }
 
 const main = async (): Promise<void> => {
@@ -191,23 +283,31 @@ const main = async (): Promise<void> => {
     rule2MinTrailingSilence: cfg.trailing,
     rule3MinUtteranceLength: cfg.maxLine
   })
-  const offline: Sherpa = await sherpa.OfflineRecognizer.createAsync({
+  const settle = cfg.settle
+  const offline: Sherpa | null = settle && await sherpa.OfflineRecognizer.createAsync({
     featConfig: { sampleRate: RATE, featureDim: 80 },
     modelConfig: {
-      transducer: transducer(cfg.settle.dir),
-      tokens: path.join(cfg.settle.dir, 'tokens.txt'),
+      transducer: transducer(settle.dir),
+      tokens: path.join(settle.dir, 'tokens.txt'),
       numThreads: cfg.settleThreads,
       provider: 'cpu',
       modelType: 'nemo_transducer'
     }
   })
-  let stream: Sherpa = online.createStream()
+  const listen = (): Sherpa => {
+    const s = online.createStream()
+    if (cfg.language) s.setOption('language', cfg.language)
+    return s
+  }
+  let stream: Sherpa = listen()
 
   /* The audio kept for settling: `buffer` holds seconds [bufferFrom, fed). */
   let chunks: Float32Array[] = []
   let bufferFrom = 0
   let fed = 0
   let lineFrom = 0
+  /** The second the stream's own times count from. */
+  let streamFrom = 0
   let seq = 0
   let last = ''
 
@@ -244,21 +344,23 @@ const main = async (): Promise<void> => {
       while (queue.length) {
         const job = queue[0]
         const sungLine = sungDuring(job.from, job.to)
-        const heardFrom = Math.max(bufferFrom, job.from - cfg.pad - (sungLine ? cfg.singingContext : cfg.context))
+        const pad = cfg.language ? Math.min(cfg.pad, PAUSE_SECONDS / 2) : cfg.pad
+        const heardFrom = Math.max(bufferFrom, job.from - pad - (sungLine ? cfg.singingContext : cfg.context))
         const started = Date.now()
         let text = job.text
         let words: Array<[string, number]> | undefined
-        try {
+        if (offline) try {
           const s = offline.createStream()
           s.acceptWaveform({ samples: audioBetween(heardFrom, job.to), sampleRate: RATE })
           await offline.decodeAsync(s)
           const result = offline.getResult(s)
-          let read = wordsFrom(result, job.from - cfg.pad - heardFrom)
+          let read = wordsFrom(result, job.from - pad - heardFrom)
           const firstAt = (result.timestamps as number[] | undefined)?.[0]
           if (read && previous && firstAt !== undefined && firstAt < job.from - heardFrom + 0.1) read = withoutRepeat(previous, read)
-          if (read) text = read
-          if (cfg.wordTimes) {
-            const timed = timedWords(result, job.from - cfg.pad - heardFrom) ?? []
+          const misread = cfg.language !== undefined && inOtherLetters(read, cfg.language) && job.text !== '' && !inOtherLetters(job.text, cfg.language)
+          if (read && !misread) text = read
+          if (cfg.wordTimes && !misread) {
+            const timed = timedWords(result, job.from - pad - heardFrom) ?? []
             // The repeat withoutRepeat dropped is dropped here too, so the words are the text's.
             const dropped = timed.length - (read ? read.split(/\s+/).length : 0)
             words = timed.slice(Math.max(0, dropped)).map((w) => [w.text, Math.round((heardFrom + w.first) * 100) / 100])
@@ -298,7 +400,7 @@ const main = async (): Promise<void> => {
    */
   const glimpse = (): void => {
     const g = cfg.glimpse
-    if (!g || glimpsing || settling || queue.length || finishing) return
+    if (!g || !offline || glimpsing || settling || queue.length || finishing) return
     if (fed - lastGlimpseAt < glimpseEvery || !sungDuring(fed - 0.5, fed)) return
     lastGlimpseAt = fed
     glimpsing = true
@@ -324,6 +426,52 @@ const main = async (): Promise<void> => {
   }
 
   /*
+   * In a language other than English, each phrase read by the settling model
+   * in the pause after it, ahead of the sentence's own read.
+   *
+   * The multilingual stream misses what is said on its own: "Capítulo seis",
+   * "Chapitre six" and the like came out as nothing at all, and those are the
+   * words a verse is found by. Parakeet hears them, in a tenth of their length.
+   * What it read stands in for the stream's words up to there, and the stream
+   * carries on after it.
+   */
+  let phrases = ''
+  let phrasesTo = 0
+  const readPhrase = (): void => {
+    if (!offline || !cfg.language || settling || glimpsing || queue.length || finishing) return
+    const from = Math.max(phrasesTo, lineFrom)
+    if (sungDuring(from, fed) || !phraseEnded(audioBetween(from, fed))) return
+    glimpsing = true
+    const line = seq
+    const to = fed
+    void (async () => {
+      try {
+        const s = offline.createStream()
+        s.acceptWaveform({ samples: audioBetween(from - PAUSE_SECONDS / 2, to), sampleRate: RATE })
+        await offline.decodeAsync(s)
+        const read = wordsFrom(offline.getResult(s), 0)
+        if (line === seq && !inOtherLetters(read, cfg.language!)) {
+          phrases = `${phrases} ${read}`.trim()
+          phrasesTo = to
+          heard()
+        }
+      } catch (err) {
+        post({ type: 'error', message: `reading a phrase failed: ${err instanceof Error ? err.message : String(err)}`, fatal: false })
+      } finally {
+        glimpsing = false
+        void settleNext()
+      }
+    })()
+  }
+  /** The sentence so far: the phrases read, and the stream's words since. */
+  const withPhrases = (result: { text?: string; tokens?: string[]; timestamps?: number[] }): string => {
+    if (!phrases) return streamed(result)
+    const since = (timedWords(result, phrasesTo - streamFrom) ?? []).filter((w) => w.first >= phrasesTo - streamFrom)
+    const text = since.map((w) => w.text).join(' ')
+    return text ? `${phrases} ${withoutRepeat(phrases, text)}` : phrases
+  }
+
+  /*
    * A stretch the streaming model heard nothing in is read anyway.
    *
    * Nemotron is quiet over singing — over a clean lead vocal it left 29% of
@@ -334,32 +482,56 @@ const main = async (): Promise<void> => {
    * empty. Over real silence Parakeet says nothing, and it costs a fraction of
    * a second to find that out.
    */
-  const close = (text: string): void => {
-    if (text || fed - lineFrom >= SILENT_READ_MIN_SECONDS) {
-      post({ type: 'closed', seq, text, from: lineFrom, to: fed })
-      queue.push({ seq, text, from: lineFrom, to: fed })
+  const close = (text: string, to = fed): void => {
+    if (text || to - lineFrom >= SILENT_READ_MIN_SECONDS) {
+      post({ type: 'closed', seq, text, from: lineFrom, to })
+      queue.push({ seq, text, from: lineFrom, to })
       seq += 1
       void settleNext()
     }
-    lineFrom = fed
+    lineFrom = to
+    phrases = ''
     last = ''
+  }
+
+  /** The sentence so far, told when it has changed. */
+  const heard = (): string => {
+    const result = online.getResult(stream)
+    const text = withPhrases(result)
+    if (text && text !== last) {
+      // The stream's word times count from its last reset.
+      const times = (result.timestamps as number[] | undefined) ?? []
+      const newest = times[times.length - 1]
+      const quiet = newest === undefined ? undefined : Math.max(0, Math.round((fed - streamFrom - newest) * 100) / 100)
+      post({ type: 'partial', seq, text, from: lineFrom, to: fed, quiet })
+      last = text
+    }
+    return text
   }
 
   const decode = (): void => {
     while (online.isReady(stream)) online.decode(stream)
-    const result = online.getResult(stream)
-    const text = String(result.text ?? '').trim()
-    if (text && text !== last) {
-      // The stream's word times count from its last reset, which is where this line began.
-      const times = (result.timestamps as number[] | undefined) ?? []
-      const newest = times[times.length - 1]
-      const quiet = newest === undefined ? undefined : Math.max(0, Math.round((fed - lineFrom - newest) * 100) / 100)
-      post({ type: 'partial', seq, text, from: lineFrom, to: fed, quiet })
-      last = text
-    }
+    const text = heard()
     if (online.isEndpoint(stream)) {
-      close(text)
-      online.reset(stream)
+      if (!cfg.language) {
+        close(text)
+        online.reset(stream)
+        streamFrom = fed
+        return
+      }
+      // Cut at the pause, and what was said since it heard again as the start of the next sentence.
+      const back = Math.min(backToPause(audioBetween(lineFrom, fed)), Math.max(0, fed - lineFrom - 0.5))
+      close(text, fed - back)
+      if (back) {
+        stream = listen()
+        // Behind a moment of silence: a stream that opens on a word misses it.
+        stream.acceptWaveform({ samples: new Float32Array(LEAD_SECONDS * RATE), sampleRate: RATE })
+        stream.acceptWaveform({ samples: audioBetween(lineFrom, fed), sampleRate: RATE })
+        streamFrom = lineFrom - LEAD_SECONDS
+      } else {
+        online.reset(stream)
+        streamFrom = fed
+      }
     }
   }
 
@@ -391,12 +563,13 @@ const main = async (): Promise<void> => {
         }
         decode()
         glimpse()
+        readPhrase()
       } else if (m.type === 'finish') {
         finishing = true
         stream.inputFinished()
         while (online.isReady(stream)) online.decode(stream)
-        close(String(online.getResult(stream).text ?? '').trim())
-        stream = online.createStream()
+        close(withPhrases(online.getResult(stream)))
+        stream = listen()
         // A read under way posts 'finished' itself once it is back (settleNext), whichever kind it is.
         if (!queue.length && !settling && !glimpsing) post({ type: 'finished' })
       } else if (m.type === 'abandon') {

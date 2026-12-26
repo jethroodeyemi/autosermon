@@ -6,6 +6,7 @@
  * the same asset URL — and the two would have drifted the first time either
  * changed. One definition, two surfaces.
  */
+import { fixed, inBytes } from '@shared/units'
 import { makeId } from '@shared/defaults'
 import { assetBackground } from '@shared/media'
 import { assetFit } from '@shared/media-fit'
@@ -66,17 +67,15 @@ export const mediaSlide = (
 export const slideForAsset = (asset: MediaAsset): Slide =>
   mediaSlide(asset.kind === 'video' ? 'video' : 'image', asset.name, asset.id, assetUrl(asset), assetFit(asset, 'cover'))
 
-const UNITS = ['B', 'KB', 'MB', 'GB']
-
 /** Human file size, matching what the media modal has always shown. */
 export const bytes = (n: number): string => {
   let value = n
   let unit = 0
-  while (value >= 1024 && unit < UNITS.length - 1) {
+  while (value >= 1024 && unit < 3) {
     value /= 1024
     unit += 1
   }
-  return `${value >= 10 || unit === 0 ? Math.round(value) : value.toFixed(1)} ${UNITS[unit]}`
+  return inBytes(value >= 10 || unit === 0 ? Math.round(value) : fixed(value, 1), unit)
 }
 
 /** The program media layer this asset becomes when it is sent to the output; a slide's media action makes the same one. */

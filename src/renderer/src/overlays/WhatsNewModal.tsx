@@ -11,6 +11,7 @@
  * given the download instead. Opened with no release on offer, it says so
  * and its button checks for one.
  */
+import { appLocale, tr } from '@shared/i18n'
 import React from 'react'
 import { useStore } from '@/store'
 import { Button, Modal } from '@/components/ui'
@@ -49,7 +50,7 @@ export const WhatsNewModal: React.FC = () => {
   const close = (): void => setOverlay({ updateOpen: false })
   const version = update.version ?? ''
   const date = update.releaseDate ? new Date(update.releaseDate) : null
-  const released = date && !Number.isNaN(date.getTime()) ? date.toLocaleDateString(undefined, { dateStyle: 'medium' }) : null
+  const released = date && !Number.isNaN(date.getTime()) ? date.toLocaleDateString(appLocale(), { dateStyle: 'medium' }) : null
   const blocks = update.notes ? noteBlocks(update.notes) : []
   const downloading = update.state === 'downloading'
   const percent = Math.max(0, Math.min(100, Math.round(update.percent ?? 0)))
@@ -80,8 +81,8 @@ export const WhatsNewModal: React.FC = () => {
       open={open}
       onClose={close}
       width={520}
-      title={version ? `What's new in AutoSermon ${version}` : "What's new in AutoSermon"}
-      sub={[released ? `Released ${released}` : null, `You have ${__APP_VERSION__}`].filter(Boolean).join(' · ')}
+      title={version ? tr("What's new in AutoSermon {version}", { version }) : tr("What's new in AutoSermon")}
+      sub={[released ? tr('Released {date}', { date: released }) : null, tr('You have {version}', { version: __APP_VERSION__ })].filter(Boolean).join(' · ')}
       footer={
         <>
           <button
@@ -89,31 +90,31 @@ export const WhatsNewModal: React.FC = () => {
             className={s.link}
             onClick={() => void window.autosermon['app:openExternal'](version ? `${CHANGELOG}#v${version}` : CHANGELOG)}
           >
-            Full changelog
+            {tr('Full changelog')}
           </button>
           <div className="spacer" />
           {offered ? (
             <>
-              <Button onClick={close}>Later</Button>
+              <Button onClick={close}>{tr('Later')}</Button>
               <Button variant="primary" disabled={downloading || update.state === 'installing'} onClick={install}>
                 {update.download
-                  ? 'Download'
+                  ? tr('Download')
                   : update.state === 'installing'
-                    ? 'Restarting…'
+                    ? tr('Restarting…')
                     : update.state === 'ready'
-                    ? 'Restart to update'
+                    ? tr('Restart to update')
                     : downloading
-                      ? `Downloading ${percent}%`
+                      ? tr('Downloading {percent}%', { percent })
                       : update.state === 'error'
-                        ? 'Try again'
-                        : 'Update and restart'}
+                        ? tr('Try again')
+                        : tr('Update and restart')}
               </Button>
             </>
           ) : (
             <>
-              <Button onClick={close}>Close</Button>
+              <Button onClick={close}>{tr('Close')}</Button>
               <Button variant="primary" disabled={checking} onClick={() => void check()}>
-                {checking ? 'Checking…' : update.state === 'error' ? 'Try again' : 'Check for updates'}
+                {checking ? tr('Checking…') : update.state === 'error' ? tr('Try again') : tr('Check for updates')}
               </Button>
             </>
           )}
@@ -123,15 +124,15 @@ export const WhatsNewModal: React.FC = () => {
       {offered && (listening || live) && !update.download && (
         <p className={s.warning} role="note">
           {live
-            ? 'Updating restarts the app and blanks the screens'
-            : 'Updating restarts the app and stops transcription'}
+            ? tr('Updating restarts the app and blanks the screens')
+            : tr('Updating restarts the app and stops transcription')}
         </p>
       )}
 
       {!offered ? (
         // Main's own words when it has them: up to date, or why this install has no updates.
         <p className={update.state === 'error' ? s.error : s.notes}>
-          {checking ? 'Checking for updates' : (update.message ?? 'You have the latest version')}
+          {checking ? tr('Checking for updates') : (update.message ?? tr('You have the latest version'))}
         </p>
       ) : blocks.length ? (
         <div className={s.notes}>
@@ -150,18 +151,18 @@ export const WhatsNewModal: React.FC = () => {
           )}
         </div>
       ) : (
-        <p className={s.notes}>No release notes for this version</p>
+        <p className={s.notes}>{tr('No release notes for this version')}</p>
       )}
 
       {downloading && (
-        <span className={s.track} aria-label={`Downloaded ${percent}%`}>
+        <span className={s.track} aria-label={tr('Downloaded {percent}%', { percent })}>
           <span className={s.fill} style={{ width: `${Math.max(2, percent)}%` }} />
         </span>
       )}
       {offered && update.state === 'error' && update.message && <p className={s.error}>{update.message}</p>}
       {/* Only the Mac download needs saying; the restart is on the button. */}
       {update.download && (
-        <p className={s.restart}>Quit AutoSermon, open the download and drag AutoSermon into Applications.</p>
+        <p className={s.restart}>{tr('Quit AutoSermon, open the download and drag AutoSermon into Applications.')}</p>
       )}
     </Modal>
   )

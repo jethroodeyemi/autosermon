@@ -9,6 +9,7 @@
  * by itself: at a moment on its clock it puts a slide up, or does anything a
  * slide's or a macro's action does.
  */
+import { appLocale, tr, trn, trx } from '@shared/i18n'
 import React, { useEffect, useMemo, useRef, useState } from 'react'
 import type { AppTimer, AppTimerMode, AppTimerState, Id, SlideActionDraft, TimerCue, TimerCueAction } from '@shared/types'
 import { makeId } from '@shared/defaults'
@@ -39,11 +40,11 @@ const RESET = 'M6 5v14M19 5L9 12l10 7z'
 const CHEVRON = 'M6 9l6 6 6-6'
 
 /** A time of day as this computer's clock writes it: 2:30 PM, or 14:30. */
-const clockTime = (at: Date): string => at.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })
+const clockTime = (at: Date): string => at.toLocaleTimeString(appLocale(), { hour: 'numeric', minute: '2-digit' })
 
 const countdownTo = (hhmm: string): string => {
   const [h, m] = hhmm.split(':').map(Number)
-  return `Countdown to ${clockTime(new Date(2000, 0, 1, h, m))}`
+  return tr('Countdown to {time}', { time: clockTime(new Date(2000, 0, 1, h, m)) })
 }
 
 /** The session running on a timer, or what it is set to: "Sermon", "Countdown · 5:00 · 1 action". */
@@ -54,8 +55,8 @@ const summaryOf = (timer: AppTimer, state: AppTimerState | undefined): string =>
       ? APP_TIMER_MODE_LABELS.elapsed
       : timer.mode === 'countto'
         ? countdownTo(timer.targetTime)
-        : `Countdown · ${timerDisplay(timer.duration)}`
-  const actions = timer.cues.length === 0 ? null : timer.cues.length === 1 ? '1 action' : `${timer.cues.length} actions`
+        : `${tr('Countdown')} · ${timerDisplay(timer.duration)}`
+  const actions = timer.cues.length === 0 ? null : trn(timer.cues.length, '{n} action', '{n} actions')
   return [what, actions].filter(Boolean).join(' · ')
 }
 
@@ -69,14 +70,14 @@ const SlidePicker: React.FC<{ action: TimerCueAction | null; onChange: (action: 
   const item = items.find((i) => i.id === picked?.itemId)
   const itemChoices = useMemo(() => itemOptions(items, folders), [items, folders])
   const slideChoices = useMemo(() => (item?.slides ?? []).map((slide, i) => ({ value: slide.id, label: slideLabel(slide, i) })), [item])
-  const gone = 'No longer in the library'
+  const gone = tr('No longer in the library')
   return (
     <>
       <SearchSelect
         size="sm"
-        aria-label="Presentation"
+        aria-label={tr('Presentation')}
         value={picked?.itemId ?? ''}
-        placeholder={picked ? gone : 'Choose a presentation'}
+        placeholder={picked ? gone : tr('Choose a presentation')}
         options={itemChoices}
         onChange={(itemId) => {
           const first = items.find((i) => i.id === itemId)?.slides[0]
@@ -86,7 +87,7 @@ const SlidePicker: React.FC<{ action: TimerCueAction | null; onChange: (action: 
       {item && (
         <SearchSelect
           size="sm"
-          aria-label="Slide"
+          aria-label={tr('Slide')}
           value={picked?.slideId ?? ''}
           placeholder={gone}
           options={slideChoices}
@@ -108,18 +109,18 @@ const CueRow: React.FC<{
 }> = ({ cue, mode, onChange, onRemove, onPick }) => {
   const names = useActionNames()
   const { action } = cue
-  const label = action === null || action.kind === 'slide' ? 'Show slide' : describeSlideAction(newAction(action), names)
+  const label = action === null || action.kind === 'slide' ? tr('Show slide') : describeSlideAction(newAction(action), names)
   return (
     <div className={r.timerCue} data-timer-cue={cue.id}>
       <span className={r.timerCueAt}>
-        At
-        <LengthInput className={r.filter} aria-label="Action time" zero value={cue.at} onCommit={(at) => onChange({ ...cue, at })} />
-        {mode === 'elapsed' ? 'elapsed' : 'left'}
-        <button type="button" className={r.rowEdit} title="Remove" aria-label="Remove the action" onClick={onRemove}>
+        {trx('before a time on a timer', 'At')}
+        <LengthInput className={r.filter} aria-label={tr('Action time')} zero value={cue.at} onCommit={(at) => onChange({ ...cue, at })} />
+        {mode === 'elapsed' ? trx('after a time on a timer', 'elapsed') : trx('after a time on a timer', 'left')}
+        <button type="button" className={r.rowEdit} title={tr('Remove')} aria-label={tr('Remove the action')} onClick={onRemove}>
           ×
         </button>
       </span>
-      <button type="button" className={r.timerCuePick} title={label} aria-label={`Action: ${label}`} aria-haspopup="menu" onClick={onPick}>
+      <button type="button" className={r.timerCuePick} title={label} aria-label={tr('Action: {label}', { label })} aria-haspopup="menu" onClick={onPick}>
         <span>{label}</span>
         <Icon d={CHEVRON} />
       </button>
@@ -147,7 +148,7 @@ const Cues: React.FC<{ timer: AppTimer; edit: (change: (timer: AppTimer) => AppT
     const cueId = cue?.id ?? null
     const said = cue?.action?.kind === 'stage-message' ? (cue.action.text ?? '') : ''
     return [
-      { label: 'Show slide', onSelect: () => give(cueId, null) },
+      { label: tr('Show slide'), onSelect: () => give(cueId, null) },
       { sep: true },
       ...choices({
         to: (draft: SlideActionDraft) => () => give(cueId, draft),
@@ -175,16 +176,16 @@ const Cues: React.FC<{ timer: AppTimer; edit: (change: (timer: AppTimer) => AppT
       ))}
       <span>
         <button type="button" className={r.iconBtn} onClick={(e) => openUnder(e, entries(null), 220)}>
-          + Add action
+          {tr('+ Add action')}
         </button>
       </span>
       {menu}
       <PromptDialog
         open={asking !== null}
-        title="Stage message"
-        label="Message"
+        title={tr('Stage message')}
+        label={tr('Message')}
         defaultValue={asking?.text ?? ''}
-        confirmLabel={asking?.cueId ? 'Save' : 'Add'}
+        confirmLabel={asking?.cueId ? tr('Save') : tr('Add')}
         onSubmit={(text) => {
           if (asking) give(asking.cueId, { kind: 'stage-message', text })
         }}
@@ -208,7 +209,7 @@ const useTimerEdits = (id: Id): ((change: (timer: AppTimer) => AppTimer) => void
       try {
         await saveTimer(change(latest))
       } catch (err) {
-        push('error', `Could not save “${latest.name}”. ${errorText(err)}`)
+        push('error', tr('Could not save “{name}”. {reason}', { name: latest.name, reason: errorText(err) }))
       }
     })
   }
@@ -233,7 +234,17 @@ export const TimerCard: React.FC<{
   const pending = state?.pending === true
   const set = (patch: Partial<AppTimer>): void => edit((t) => ({ ...t, ...patch }))
   const act = (op: 'start' | 'pause' | 'reset'): void => {
-    void api[`timers:${op}`](timer.id).catch((err: unknown) => push('error', `Could not ${op} “${timer.name}”. ${errorText(err)}`))
+    void api[`timers:${op}`](timer.id).catch((err: unknown) => {
+      const values = { name: timer.name, reason: errorText(err) }
+      push(
+        'error',
+        op === 'start'
+          ? tr('Could not start “{name}”. {reason}', values)
+          : op === 'pause'
+            ? tr('Could not pause “{name}”. {reason}', values)
+            : tr('Could not reset “{name}”. {reason}', values)
+      )
+    })
   }
   const summary = summaryOf(timer, state)
 
@@ -244,7 +255,7 @@ export const TimerCard: React.FC<{
           type="button"
           className={cx(r.rowEdit, !open && r.timerClosed)}
           aria-expanded={open}
-          aria-label={open ? `Hide the settings of ${timer.name}` : `Show the settings of ${timer.name}`}
+          aria-label={open ? tr('Hide the settings of {name}', { name: timer.name }) : tr('Show the settings of {name}', { name: timer.name })}
           onClick={() => onOpen(!open)}
         >
           <Icon d={CHEVRON} />
@@ -261,8 +272,8 @@ export const TimerCard: React.FC<{
         <button
           type="button"
           className={cx(r.rowEdit, pending && r.timerRunning)}
-          title={pending ? 'Reset, with the new time' : 'Reset'}
-          aria-label={`Reset ${timer.name}`}
+          title={pending ? tr('Reset, with the new time') : tr('Reset')}
+          aria-label={tr('Reset {name}', { name: timer.name })}
           data-timer-pending={pending ? '' : undefined}
           onClick={() => act('reset')}
         >
@@ -271,8 +282,8 @@ export const TimerCard: React.FC<{
         <button
           type="button"
           className={cx(r.rowEdit, running && r.timerRunning)}
-          title={running ? 'Pause' : 'Start'}
-          aria-label={running ? `Pause ${timer.name}` : `Start ${timer.name}`}
+          title={running ? tr('Pause') : tr('Start')}
+          aria-label={running ? tr('Pause {name}', { name: timer.name }) : tr('Start {name}', { name: timer.name })}
           onClick={() => act(running ? 'pause' : 'start')}
         >
           <Icon d={running ? PAUSE : PLAY} fill />
@@ -282,10 +293,10 @@ export const TimerCard: React.FC<{
       {open && (
         <div className={r.timerFields}>
           <label className={r.timerField}>
-            <span>Name</span>
+            <span>{tr('Name')}</span>
             <input
               className={r.filter}
-              aria-label="Timer name"
+              aria-label={tr('Timer name')}
               maxLength={TIMER_NAME_MAX}
               value={name}
               onChange={(e) => setName(e.target.value)}
@@ -300,29 +311,29 @@ export const TimerCard: React.FC<{
             />
           </label>
           <label className={r.timerField}>
-            <span>Type</span>
+            <span>{tr('Type')}</span>
             <Select
               value={timer.mode}
-              aria-label="Timer type"
+              aria-label={tr('Timer type')}
               onChange={(e) => set({ mode: e.target.value as AppTimerMode })}
               options={APP_TIMER_MODES.map((mode) => ({ value: mode, label: APP_TIMER_MODE_LABELS[mode] }))}
             />
           </label>
           {timer.mode !== 'elapsed' && (
             <label className={r.timerField}>
-              <span>Time</span>
+              <span>{tr('Time')}</span>
               {timer.mode === 'countdown' ? (
-                <LengthInput className={r.filter} aria-label="Timer length" value={timer.duration} onCommit={(duration) => set({ duration })} />
+                <LengthInput className={r.filter} aria-label={tr('Timer length')} value={timer.duration} onCommit={(duration) => set({ duration })} />
               ) : (
-                <TimeOfDayInput className={r.filter} aria-label="Target time" value={timer.targetTime} onChange={(targetTime) => set({ targetTime })} />
+                <TimeOfDayInput className={r.filter} aria-label={tr('Target time')} value={timer.targetTime} onChange={(targetTime) => set({ targetTime })} />
               )}
             </label>
           )}
-          {pending && <span className={r.rowSub}>Press Reset to use the new time</span>}
+          {pending && <span className={r.rowSub}>{tr('Press Reset to use the new time')}</span>}
           {timer.mode !== 'elapsed' && (
             <label className={r.timerCheck}>
               <input type="checkbox" checked={timer.allowOverrun} onChange={(e) => set({ allowOverrun: e.target.checked })} />
-              Allows overrun
+              {tr('Allows overrun')}
             </label>
           )}
           {where === 'list' && <Cues timer={timer} edit={edit} />}

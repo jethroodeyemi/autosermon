@@ -12,6 +12,8 @@
  * has keyframes of its own, since an animation that is only told to run the
  * other way does not start again.
  */
+import { tr, trx } from './i18n'
+import { fixed, inSeconds } from './units'
 import type { Layer, OverlayTransition, OverlayTransitionKind, Slide, SlideCanvas, TransitionSide } from './types'
 import { exitSpan, movesByItself } from './motion'
 import { placePage, sizeOf } from './sizes'
@@ -19,12 +21,12 @@ import { shownLayers } from './visibility'
 
 /** The types, in the order they are offered. */
 export const OVERLAY_TRANSITIONS: ReadonlyArray<{ kind: OverlayTransitionKind; label: string }> = [
-  { kind: 'none', label: 'None' },
-  { kind: 'fade', label: 'Fade' },
-  { kind: 'slide', label: 'Slide' },
-  { kind: 'wipe', label: 'Wipe' },
-  { kind: 'zoom', label: 'Zoom' },
-  { kind: 'blur', label: 'Blur' }
+  { kind: 'none', get label() { return tr('None') } },
+  { kind: 'fade', get label() { return tr('Fade') } },
+  { kind: 'slide', get label() { return trx('transition', 'Slide') } },
+  { kind: 'wipe', get label() { return tr('Wipe') } },
+  { kind: 'zoom', get label() { return tr('Zoom') } },
+  { kind: 'blur', get label() { return tr('Blur') } }
 ]
 
 export const TRANSITION_SIDES: readonly TransitionSide[] = ['left', 'right', 'top', 'bottom']
@@ -40,8 +42,8 @@ export const transitionMs = (t: OverlayTransition): number => (t.kind === 'none'
 
 /** "Slide, 0.6 s": what is chosen, in words. */
 export const transitionText = (t: OverlayTransition): string => {
-  const label = OVERLAY_TRANSITIONS.find((o) => o.kind === t.kind)?.label ?? 'Fade'
-  return t.kind === 'none' ? label : `${label}, ${(t.duration / 1000).toFixed(1)} s`
+  const label = OVERLAY_TRANSITIONS.find((o) => o.kind === t.kind)?.label ?? tr('Fade')
+  return t.kind === 'none' ? label : `${label}, ${inSeconds(fixed(t.duration / 1000, 1))}`
 }
 
 /**

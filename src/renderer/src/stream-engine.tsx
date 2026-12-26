@@ -9,6 +9,7 @@
  * (stream/watcher): the cameras themselves, or the windows of the ATEM's
  * multiview.
  */
+import './i18n'
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import type { ProgramState, Settings, StreamSettings, StreamState, Theme, TimerState } from '@shared/types'
@@ -19,6 +20,7 @@ import type { AudioChannel, CameraControl } from '@shared/switcher'
 import { keepSame, looksChanged } from './components/slide/outputLooks'
 import { useAssetResolver } from './lib/assets'
 import { preloadSlideFonts } from './lib/fonts'
+import { speak } from './lib/language'
 import { reportErrors } from './lib/reportErrors'
 import { Capture, type StreamRun, type TakeRun } from './live/capture'
 import { Composite, LivePicturesContext, type LivePictures } from './live/Composite'
@@ -167,6 +169,7 @@ const Engine: React.FC = () => {
       else if (e.type === 'stream:state') setStream(e.state)
       else if (e.type === 'program:state') setProgram(e.state)
       else if (e.type === 'timer:state') setTimer(e.state)
+      else if (e.type === 'language:changed') speak(e)
       else if (e.type === 'library:changed') {
         // It draws no item names, so a song saved sends it for nothing.
         if (!looksChanged(e.collections, false)) return

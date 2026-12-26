@@ -18,6 +18,8 @@
  * renderer would add a round trip to every slide change for no benefit, and
  * would stop the moment somebody minimised the operator window.
  */
+import { tr } from '../../../shared/i18n'
+import { heardInEnglish, setHeardLanguage } from '../bible/spoken'
 import type {
   Detection,
   DirectorState,
@@ -36,6 +38,7 @@ import { onMainEvent } from '../../ipc'
 import { log } from '../../log'
 import { appendFileSync } from 'node:fs'
 import { makeId } from '@shared/defaults'
+import { baseLanguage, sermonLanguage } from '@shared/languages'
 import { segmentKind, segmentSings } from '@shared/types'
 import { servicePlaylist } from '@shared/service-playlist'
 import { linkIsSung, linkedIds } from '@shared/session-link'
@@ -51,11 +54,11 @@ import {
   type SegmentMove
 } from './segments'
 import {
-  SONG_ANNOUNCED,
   SWITCH_VOICED_WINDOW_MS,
   SongEntry,
   SongIndex,
   announcedEntry,
+  announcesSong,
   fastMove,
   followsSongUp,
   hookHeld,
@@ -124,7 +127,7 @@ const SUNG_VOTE_EVERY_MS = 30_000
 let ctxRef: ServiceContext | null = null
 
 const ctx = (): ServiceContext => {
-  if (!ctxRef) throw new Error('The service director is not running yet.')
+  if (!ctxRef) throw new Error(tr('The service director is not running yet.'))
   return ctxRef
 }
 
@@ -187,6 +190,9 @@ let songCount = 0
  */
 const outsideSession = (): boolean => ctxRef?.settings().bible.general.followOutsideSession === true
 let builtOutside = false
+/** The language the songs and slides were last read in: what counts as a word is each language's own. */
+const sermonIn = (): string => baseLanguage(sermonLanguage(ctx().settings()))
+let builtIn = ''
 let tracker = new SegmentTracker([])
 /** The presentation the current item is spoken from, followed; see deck.ts, and linked.ts for which it is. */
 let deck: DeckFollower | null = null
@@ -812,6 +818,8 @@ const songsOf = (session: Session | undefined): { key: string; songs: ServiceIte
 /** The song indexes for the service's list and everything its parts are linked to, from `items`. */
 const buildIndexes = (): void => {
   const outside = outsideSession()
+  builtIn = sermonIn()
+  setHeardLanguage(sermonLanguage(ctx().settings()))
   const playlist = listNamed(playlistId)
 
   /*
@@ -931,7 +939,8 @@ const libraryChanged = (event: Extract<MainEvent, { type: 'library:changed' }>):
 }
 
 /*
- * Follow songs outside the session switched while the app runs.
+ * Follow songs outside the session switched while the app runs, or the
+ * sermon's language.
  *
  * Running, the indexes are built again in the same re-read as a library
  * change, with the place kept where the list in play is the same list. Not
@@ -939,7 +948,9 @@ const libraryChanged = (event: Extract<MainEvent, { type: 'library:changed' }>):
  * header's song count is right before Start.
  */
 const settingsChanged = (): void => {
-  if (outsideSession() === builtOutside) return
+  const moved = builtIn !== '' && sermonIn() !== builtIn
+  if (moved) changedAll = true
+  if (!moved && outsideSession() === builtOutside) return
   if (enabled) queueRefresh()
   else void reload().catch(() => undefined)
 }
@@ -1554,7 +1565,7 @@ const onWords = (words: Array<[string, number]>, settled: boolean): void => {
   // The session model hears settled words in the windows they were said in, not when their paragraph ends.
   if (settled && words.length) {
     wordsTimed = true
-    roomWindows.timedWords(words, parseReferences(words.map(([w]) => w).join(' ')).length)
+    roomWindows.timedWords(words, parseReferences(heardInEnglish(words.map(([w]) => w).join(' '))).length)
   }
   if (!LINE_TRACKER) return
   const keys = words.flatMap(([text, at]) => lyricKeys(text).map((key) => ({ key, at })))
@@ -1587,7 +1598,9 @@ const deckFor = (index: number, up: Id | null = null): DeckFollower | null => {
   const item = spokenIn(index, up)
   if (!item) return null
   const anyOrder = inAnyOrder(sessions[index]!, item)
-  const meaning = anyOrder ? undefined : deckMeaning(ctx())
+  // The model that reads meaning reads English; in another language the slides are followed by their words.
+  const english = baseLanguage(sermonLanguage(ctx().settings())) === 'en'
+  const meaning = anyOrder || !english ? undefined : deckMeaning(ctx())
   meaning?.onKnown(meaningKnown)
   return followerOf(item, { inOrder: !anyOrder, meaning })
 }
@@ -2402,7 +2415,7 @@ const onLine = (line: TranscriptLine): void => {
   const cues = cueKinds(fresh)
   for (const cue of cues) tracker.observe(cue.kind, cue.weight, at)
   // An engine that times its words has given them already (onWords); otherwise heard by the newest second of sound.
-  if (!wordsTimed) roomWindows.words(fresh, parseReferences(fresh).length, soundSeen ? gateSecond : at / 1000)
+  if (!wordsTimed) roomWindows.words(fresh, parseReferences(heardInEnglish(fresh)).length, soundSeen ? gateSecond : at / 1000)
 
   /*
    * Praying is evidence of a prayer session, and almost the only evidence there
@@ -2462,7 +2475,7 @@ const onLine = (line: TranscriptLine): void => {
   const looking = shouldLookForSongs(at)
   const match = looking ? searching.match(heardLately, position) : null
   // A song handed to the room, and the song the line before named. See `announcedEntry`.
-  if (SONG_ANNOUNCED.test(fresh)) announcedAt = at
+  if (announcesSong(fresh)) announcedAt = at
   const namedBefore = lastNamed
   if (looking) lastNamed = match ? { itemId: match.itemId, good: shouldFollow(match, false, heardSinging) } : null
   /*
@@ -2974,7 +2987,7 @@ const start = async (): Promise<void> => {
   const library = ctx().paths?.library
   if (SONG_MEMORY && library) await loadSongOrders(library)
   if (!sessions.length) {
-    throw new Error('There is no order of service loaded. Import one, or build a schedule first.')
+    throw new Error(tr('There is no order of service loaded. Import one, or build a schedule first.'))
   }
   enabled = true
   // Starting a service turns Auto live on (the header's Start, the assistant's start_service).

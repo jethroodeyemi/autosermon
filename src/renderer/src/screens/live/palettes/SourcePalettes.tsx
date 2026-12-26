@@ -1,4 +1,5 @@
 /** The switcher's own pictures and where they go: the super source, the media players, the colors, the outputs, and its macros. */
+import { tr } from '@shared/i18n'
 import React, { useMemo, useState } from 'react'
 import { isBrowsable } from '@shared/media'
 import { SUPER_LAYOUTS } from '@shared/switcher'
@@ -18,26 +19,29 @@ export const SuperPalette: React.FC = () => {
   if (!s) return null
   const i = Math.min(Number(chosen), s.boxes.length - 1)
   const box = s.boxes[i]
-  const name = `Box ${i + 1}`
+  const name = tr('Box {n}', { n: i + 1 })
   // It cannot show itself.
   const sources = view.sources.filter((x) => x.kind !== 'super')
   return (
     <>
-      <IconChoice name="Layout" columns={5} value={null} options={SUPER_LAYOUTS.map((l) => ({ id: l.id, label: l.label, icon: <LayoutIcon layout={l.id} /> }))} onChange={(layout) => act({ kind: 'super', set: { layout } })} />
-      <Segmented fill size="sm" value={String(i)} options={s.boxes.map((_, n) => ({ value: String(n), label: `Box ${n + 1}` }))} onChange={setChosen} />
-      <Switch label="Show" name={`${name} show`} on={box.on} onChange={(on) => act({ kind: 'superBox', box: i, set: { on } })} />
-      <Line label="Source">
-        <SourceSelect name={`${name} source`} value={box.source} sources={sources} none={view.kind === 'app' ? 'None' : undefined} onChange={(source) => act({ kind: 'superBox', box: i, set: { source } })} />
+      <IconChoice name={tr('Layout')} columns={5} value={null} options={SUPER_LAYOUTS.map((l) => ({ id: l.id, label: l.label, icon: <LayoutIcon layout={l.id} /> }))} onChange={(layout) => act({ kind: 'super', set: { layout } })} />
+      <Segmented fill size="sm" value={String(i)} options={s.boxes.map((_, n) => ({ value: String(n), label: tr('Box {n}', { n: n + 1 }) }))} onChange={setChosen} />
+      <Switch label={tr('Show')} name={tr('{name} show', { name })} on={box.on} onChange={(on) => act({ kind: 'superBox', box: i, set: { on } })} />
+      <Line label={tr('Source')}>
+        <SourceSelect name={tr('{name} source', { name })} value={box.source} sources={sources} none={view.kind === 'app' ? tr('None') : undefined} onChange={(source) => act({ kind: 'superBox', box: i, set: { source } })} />
       </Line>
       <BoxRows name={name} box={box} onChange={(set) => act({ kind: 'superBox', box: i, set })} />
-      <Sub>All boxes</Sub>
-      <Line label="Background">
-        <SourceSelect name="Super source background" value={s.background} sources={sources} none={view.kind === 'app' ? 'None' : undefined} onChange={(background) => act({ kind: 'super', set: { background } })} />
+      <Sub>{tr('All boxes')}</Sub>
+      <Line label={tr('Background')}>
+        <SourceSelect name={tr('Super source background')} value={s.background} sources={sources} none={view.kind === 'app' ? tr('None') : undefined} onChange={(background) => act({ kind: 'super', set: { background } })} />
       </Line>
-      <BorderRows name="Super source" border={s.border} onChange={(border) => act({ kind: 'super', set: { border } })} />
+      <BorderRows name={tr('Super source')} border={s.border} onChange={(border) => act({ kind: 'super', set: { border } })} />
     </>
   )
 }
+
+/** The heading an ATEM's own pictures are listed under, before the library's. */
+const pool = () => tr('Media pool')
 
 export const PlayersPalette: React.FC = () => {
   const { view, act, run } = useLive()
@@ -47,27 +51,27 @@ export const PlayersPalette: React.FC = () => {
     // An ATEM's players show what is in its media pool: a picture of the library is put there when it is chosen.
     const files = media.filter((m) => (m.kind === 'image' || (m.kind === 'video' && !atem)) && isBrowsable(m))
     return [
-      ...(view.pool ?? []).map((p) => ({ value: p.id, label: p.name, group: 'Media pool' })),
-      ...files.map((m) => ({ value: m.id, label: m.name, group: atem ? 'Media' : m.kind === 'video' ? 'Videos' : 'Pictures' }))
-    ].sort((a, b) => (a.group === b.group ? 0 : a.group === 'Media pool' ? -1 : b.group === 'Media pool' ? 1 : a.group < b.group ? -1 : 1))
+      ...(view.pool ?? []).map((p) => ({ value: p.id, label: p.name, group: pool() })),
+      ...files.map((m) => ({ value: m.id, label: m.name, group: atem ? tr('Media') : m.kind === 'video' ? tr('Videos') : tr('Pictures') }))
+    ].sort((a, b) => (a.group === b.group ? 0 : a.group === pool() ? -1 : b.group === pool() ? 1 : a.group < b.group ? -1 : 1))
   }, [media, view.pool, atem])
   return (
     <>
       {view.players.map((p, i) => {
-        const name = `Media player ${i + 1}`
+        const name = tr('Media player {n}', { n: i + 1 })
         // The one it holds is offered even when the library no longer lists it.
         const all = p.media && !options.some((o) => o.value === p.media?.id) ? [{ value: p.media.id, label: p.media.name }, ...options] : options
         return (
           <React.Fragment key={p.source}>
             <Sub>{name}</Sub>
-            <Line label="Media">
+            <Line label={tr('Media')}>
               <span style={{ flex: 1, minWidth: 0 }}>
                 <SearchSelect
                   size="sm"
-                  aria-label={`${name} media`}
+                  aria-label={tr('{name} media', { name })}
                   value={p.media?.id ?? ''}
                   options={all}
-                  none={atem ? undefined : { value: '', label: 'None' }}
+                  none={atem ? undefined : { value: '', label: tr('None') }}
                   onChange={(id) => void run(() => window.autosermon['stream:command']({ kind: 'player', player: i, media: id || null }))}
                 />
               </span>
@@ -76,13 +80,13 @@ export const PlayersPalette: React.FC = () => {
               <>
                 <div className={css.buttons}>
                   <Button size="sm" onClick={() => act({ kind: 'player', player: i, playing: !p.playing })}>
-                    {p.playing ? 'Pause' : 'Play'}
+                    {p.playing ? tr('Pause') : tr('Play')}
                   </Button>
                   <Button size="sm" onClick={() => act({ kind: 'player', player: i, begin: true })}>
-                    Restart
+                    {tr('Restart')}
                   </Button>
                 </div>
-                <Switch label="Loop" name={`${name} loop`} on={p.loop} onChange={(loop) => act({ kind: 'player', player: i, loop })} />
+                <Switch label={tr('Loop')} name={tr('{name} loop', { name })} on={p.loop} onChange={(loop) => act({ kind: 'player', player: i, loop })} />
               </>
             )}
           </React.Fragment>
@@ -97,8 +101,8 @@ export const ColorsPalette: React.FC = () => {
   return (
     <>
       {view.colors.map((c, i) => (
-        <Line key={c.source} label={`Color ${i + 1}`}>
-          <ColorField value={c.color} title={`Color ${i + 1}`} width={84} onChange={(value) => act({ kind: 'color', color: i, value })} />
+        <Line key={c.source} label={tr('Color {n}', { n: i + 1 })}>
+          <ColorField value={c.color} title={tr('Color {n}', { n: i + 1 })} width={84} onChange={(value) => act({ kind: 'color', color: i, value })} />
         </Line>
       ))}
     </>
@@ -110,7 +114,7 @@ export const OutputsPalette: React.FC = () => {
   const { view, act } = useLive()
   return (
     <>
-      {view.outs.length === 0 && <span className={css.muted}>No Live screens</span>}
+      {view.outs.length === 0 && <span className={css.muted}>{tr('No Live screens')}</span>}
       {view.outs.map((o) => (
         <Line key={o.id} label={o.name}>
           <SourceSelect name={o.name} value={o.source} sources={view.outSources} onChange={(source) => source && act({ kind: 'out', out: o.id, source })} />
@@ -130,7 +134,7 @@ export const MacrosPalette: React.FC = () => {
   const free = atem ? Array.from({ length: MACRO_SLOTS }, (_, i) => String(i)).find((id) => !view.macros.some((m) => m.id === id)) : undefined
   return (
     <>
-      {view.macros.length === 0 && view.macroRecording === null && <span className={css.muted}>No macros</span>}
+      {view.macros.length === 0 && view.macroRecording === null && <span className={css.muted}>{tr('No macros')}</span>}
       <div className={css.buttons}>
         {view.macros.map((m) => (
           <Button key={m.id} size="sm" title={m.name} className={cx(view.macroRunning === m.id && css.lit)} onClick={() => act({ kind: 'macro', id: m.id })}>
@@ -142,26 +146,26 @@ export const MacrosPalette: React.FC = () => {
         <div className={css.buttons}>
           {view.macroRecording === null ? (
             <Button size="sm" disabled={free === undefined || view.macroRunning !== null} onClick={() => setNaming(true)}>
-              Record macro…
+              {tr('Record macro…')}
             </Button>
           ) : (
             <Button size="sm" className={css.lit} onClick={() => act({ kind: 'macroRecordStop' })}>
-              Stop recording
+              {tr('Stop recording')}
             </Button>
           )}
           {view.macroRunning !== null && (
             <Button size="sm" onClick={() => act({ kind: 'macroStop' })}>
-              Stop
+              {tr('Stop')}
             </Button>
           )}
         </div>
       )}
       <PromptDialog
         open={naming}
-        title="Record macro"
-        label="Name"
-        confirmLabel="Record"
-        defaultValue={free === undefined ? '' : `Macro ${Number(free) + 1}`}
+        title={tr('Record macro')}
+        label={tr('Name')}
+        confirmLabel={tr('Record')}
+        defaultValue={free === undefined ? '' : tr('Macro {n}', { n: Number(free) + 1 })}
         onSubmit={(name) => free !== undefined && act({ kind: 'macroRecord', id: free, name })}
         onClose={() => setNaming(false)}
       />

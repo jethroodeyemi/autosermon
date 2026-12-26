@@ -201,6 +201,13 @@ textarea::placeholder {
   color: var(--fg-subtle);
 }
 
+/* Korean is set with its words whole, which a browser does not do by itself. A slide's words say for themselves (shared/typesetting.ts). */
+html:lang(ko),
+p[lang='ko'] {
+  word-break: keep-all;
+  overflow-wrap: break-word;
+}
+
 input,
 textarea {
   user-select: text;

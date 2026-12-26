@@ -11,6 +11,7 @@
  * the next, so the recording has one a second, and a crash takes the last
  * second or two of it.
  */
+import { tr } from '@shared/i18n'
 import { closeStream } from '@/stream/devices'
 import { STREAM_H264, STREAM_VP8, canRecordH264, forgetFormats, provenFormat, type Part } from './formats'
 
@@ -167,7 +168,7 @@ export class Capture {
           if (this.stream?.maker !== maker) return
           this.stream = null
           this.release()
-          this.host.failed('The recording stopped.')
+          this.host.failed(tr('The recording stopped.'))
         }
       )
       this.stream = { generation: run.generation, maker }
@@ -175,7 +176,7 @@ export class Capture {
       this.host.changed()
     } catch (err) {
       this.release()
-      this.host.failed(`Could not record the stream: ${err instanceof Error ? err.message : String(err)}`)
+      this.host.failed(tr('Could not record the stream: {reason}', { reason: err instanceof Error ? err.message : String(err) }))
     }
   }
 
@@ -203,7 +204,7 @@ export class Capture {
         (piece) => window.autosermon['recorder:writeChunk'](run.take, part, piece),
         () => {
           if (this.take?.id !== run.take) return
-          this.host.failed('The recording stopped.')
+          this.host.failed(tr('The recording stopped.'))
           // What there is of it is saved.
           void window.autosermon['recorder:stop']().catch(() => undefined)
         }
@@ -225,7 +226,7 @@ export class Capture {
 
   start(id: number): void {
     const take = this.take
-    if (take?.id !== id || take.running) throw new Error('That recording is not ready.')
+    if (take?.id !== id || take.running) throw new Error(tr('That recording is not ready.'))
     take.running = true
     for (const m of take.makers) m.start(TAKE_ASK_MS)
   }

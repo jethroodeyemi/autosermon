@@ -6,6 +6,7 @@
  * can tell a kept draft that holds only what the library already has without
  * loading the editor.
  */
+import { tr } from '@shared/i18n'
 import type { EditorDraftRecord, Id, Layer, MessageTheme, Prop, Rect, ServiceItem, Slide, SlideCanvas, TextLayer, Theme } from '@shared/types'
 import { CANVAS } from '@shared/defaults'
 import { resizeTextRect, sizeOf, withSize } from '@shared/sizes'
@@ -21,7 +22,7 @@ export const themeToSlide = (theme: Theme): Slide => withSize(sampleSlide(theme)
 const sampleSlide = (theme: Theme): Slide => ({
   id: `theme:${theme.id}`,
   kind: 'text',
-  title: 'Theme sample',
+  title: tr('Theme sample'),
   background: theme.background,
   transition: { kind: 'fade', duration: 220 },
   // In the order the screens draw them (Theme.stack): the theme's layers under its boxes unless put in front.
@@ -65,7 +66,7 @@ const mainLayer = (theme: Theme): TextLayer => ({
   locked: theme.textLocked === true,
   ...(theme.textEntrance ? { entrance: theme.textEntrance } : {}),
   ...(theme.textMotion ? { motion: theme.textMotion } : {}),
-  text: theme.sampleText || 'This is a line of text',
+  text: theme.sampleText || tr('This is a line of text'),
   style: theme.textStyle,
   highlights: [],
   linkedKey: null

@@ -878,5 +878,6 @@ The screens’ store actions (`AppActions` in src/renderer/src/store/index.ts), 
 | `clearAssistant` | — | The assistant itself. |
 | `runProPresenterSync` | `import_propresenter` | |
 | `cancelProPresenterSync` | `cancel_propresenter_import` | |
+| `takeLanguage` | `set_setting` | |
 | `refreshServer` | `start_server`, `stop_server` | |
 | `refreshProviders` | `test_ai_provider` | |

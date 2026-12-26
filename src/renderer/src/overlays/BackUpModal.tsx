@@ -8,6 +8,7 @@
  * computer it lands on does not have. The switch starts on each time: a
  * backup to keep holds everything.
  */
+import { tr, trn } from '@shared/i18n'
 import React, { useEffect, useState } from 'react'
 import { useStore } from '@/store'
 import { Button, Modal, Toggle } from '@/components/ui'
@@ -37,23 +38,23 @@ export const BackUpModal: React.FC = () => {
     <Modal
       open={open}
       onClose={close}
-      title="Back Up"
+      title={tr('Back Up')}
       width={420}
       footer={
         <>
-          <Button onClick={close}>Cancel</Button>
+          <Button onClick={close}>{tr('Cancel')}</Button>
           <Button variant="primary" onClick={run}>
-            Back Up…
+            {tr('Back Up…')}
           </Button>
         </>
       }
     >
       <div className={s.stack}>
         <label className={s.backupRow}>
-          <Toggle checked={withMedia} onChange={setWithMedia} aria-label="Include media files" />
-          <span className={s.backupLabel}>Include media files</span>
+          <Toggle checked={withMedia} onChange={setWithMedia} aria-label={tr('Include media files')} />
+          <span className={s.backupLabel}>{tr('Include media files')}</span>
           <span className={s.backupSize}>
-            {media.length} {media.length === 1 ? 'file' : 'files'} · {bytes(total)}
+            {trn(media.length, '{n} file', '{n} files')} · {bytes(total)}
           </span>
         </label>
       </div>

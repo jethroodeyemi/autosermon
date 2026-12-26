@@ -10,7 +10,7 @@
  */
 import { describe, expect, it } from 'vitest'
 import type { AiNote, Slide } from '../../src/shared/types'
-import { HELD_BACK, heldBack, noteSlide } from '../../src/renderer/src/lib/heldNotes'
+import { heldBackLabel, heldBack, noteSlide } from '../../src/renderer/src/lib/heldNotes'
 
 const note = (over: Partial<AiNote> = {}): AiNote => ({
   id: 'n1',
@@ -30,7 +30,7 @@ const slideText = (slide: Slide): string =>
 
 describe('a note filed as a slide', () => {
   it('is named for what the app made of it', () => {
-    expect(noteSlide(note({ screenable: false })).title).toBe(HELD_BACK)
+    expect(noteSlide(note({ screenable: false })).title).toBe(heldBackLabel())
   })
 
   it('is filed unmarked when the app would have screened it itself', () => {

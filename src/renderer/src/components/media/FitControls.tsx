@@ -6,6 +6,7 @@
  * background, an output theme's background, a file in the media dock — so the
  * same choice reads the same everywhere.
  */
+import { tr } from '@shared/i18n'
 import React, { useEffect, useRef, useState } from 'react'
 import type { MediaCrop, MediaFit } from '@shared/types'
 import { CROP_LIMITS, DEFAULT_CROP, MEDIA_FITS, MEDIA_FIT_LABELS, cropOf } from '@shared/media-fit'
@@ -26,7 +27,8 @@ const FIELD: React.CSSProperties = {
   minWidth: 0
 }
 
-const OPTIONS = MEDIA_FITS.map((value) => ({ value, label: MEDIA_FIT_LABELS[value] }))
+const options = (): Array<{ value: (typeof MEDIA_FITS)[number]; label: string }> =>
+  MEDIA_FITS.map((value) => ({ value, label: MEDIA_FIT_LABELS[value] }))
 
 const clamp = (n: number, lo: number, hi: number): number => Math.min(hi, Math.max(lo, n))
 
@@ -93,7 +95,7 @@ export const CropFields: React.FC<{
     <div data-crop-fields="" style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, minmax(0, 1fr))', gap: 6 }}>
         <NumField
-          label="Scale (%)"
+          label={tr('Scale (%)')}
           value={c.scale * 100}
           min={CROP_LIMITS.scaleMin * 100}
           max={CROP_LIMITS.scaleMax * 100}
@@ -123,7 +125,7 @@ export const CropFields: React.FC<{
         disabled={c.scale === DEFAULT_CROP.scale && c.x === DEFAULT_CROP.x && c.y === DEFAULT_CROP.y}
         onClick={() => onChange({ ...DEFAULT_CROP })}
       >
-        Reset
+        {tr('Reset')}
       </Button>
     </div>
   )
@@ -136,7 +138,7 @@ export const FitControls: React.FC<{
   onChange: (patch: FitPatch, coalesce?: string) => void
   /** The field's caption, and the select's name. */
   label?: string
-}> = ({ fit, crop, onChange, label = 'Fit' }) => (
+}> = ({ fit, crop, onChange, label = tr('Fit') }) => (
   <div data-fit-controls="" style={{ display: 'flex', flexDirection: 'column', gap: 8, minWidth: 0 }}>
     <label style={FIELD}>
       {label}
@@ -144,7 +146,7 @@ export const FitControls: React.FC<{
         value={fit}
         aria-label={label}
         style={{ height: 28 }}
-        options={OPTIONS}
+        options={options()}
         onChange={(e) => {
           const next = e.target.value as MediaFit
           // Custom Fit always carries its crop; the other modes leave a saved one where it is.

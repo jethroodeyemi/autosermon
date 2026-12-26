@@ -11,6 +11,7 @@ import React, { useContext, useEffect, useLayoutEffect, useMemo, useRef, useStat
 import type { Id, Output, ProgramContent, ProgramState, Rect, Slide, SlideCanvas, SoundLayer, Theme, Transition } from '@shared/types'
 import { CANVAS, DEFAULT_OVERLAY_TRANSITION } from '@shared/defaults'
 import { sizeFactor, sizeOf } from '@shared/sizes'
+import { textLanguage, wordBreak } from '@shared/typesetting'
 import { coerceOutputLayers, soundOutputsOf } from '@shared/props'
 import { SlideView, backgroundMedia, bgStyle, type SlideViewProps } from './SlideView'
 import { HeardOnly, MediaFrame, SilentMedia, SlideSound, whenSeen } from './MediaFrame'
@@ -674,6 +675,7 @@ const ProgramPicture: React.FC<ProgramViewProps> = ({
     if (content.type !== 'message') return null
     return (
       <div
+        lang={textLanguage(content.text)}
         style={{
           position: 'absolute',
           inset: '8%',
@@ -682,7 +684,8 @@ const ProgramPicture: React.FC<ProgramViewProps> = ({
           color: '#fff',
           fontWeight: 600,
           textAlign: 'center',
-          textWrap: 'balance'
+          textWrap: 'balance',
+          wordBreak: wordBreak(content.text)
         }}
       >
         <FitText base={Math.round(height * 0.08)} deps={[contentKey, width]}>

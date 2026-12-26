@@ -8,14 +8,19 @@
  * for before they are all in waits for them (holdInvokes), so no request ever
  * meets a key that is not live yet.
  */
-import { app, dialog, ipcMain } from 'electron'
+// First: everything below may say something as it loads.
+import { setAppLanguage, spokenNow } from './i18n'
+import { tr } from '../shared/i18n'
+import { app, dialog, ipcMain, Menu } from 'electron'
 import { IPC_INVOKE, type ApiKey } from '../shared/ipc'
 import type { ServiceContext, ServiceModule } from './context'
 import { createContext, installRouter, invokeHandler, missingKeys, scopeContext } from './ipc'
+import { restoreAccess } from './app-store'
 import { flushLog, flushLogSync, initLog, log } from './log'
 import { buildMenu, disposeMenu } from './menu'
 import { fileToOpen } from './openFile'
 import { resolvePaths } from './paths'
+import { settleStarterWords } from './starter-words'
 import { kindForFile } from './services/formats'
 import {
   closeProjectionWindow,
@@ -100,8 +105,11 @@ const servicesIn = new Promise<void>((resolve) => {
 })
 /** Registration has begun: a quit from now on waits for it, so nothing is disposed half-made. */
 let registering = false
-/** The app's own menu is in place of Electron's default one, whose Reload is on CmdOrCtrl+R. */
-let menuBuilt = false
+/** The services are all in, and what the app wrote itself is in its language. */
+let started = false
+
+// Electron's own menu, in English and with a Reload on CmdOrCtrl+R, never comes up.
+Menu.setApplicationMenu(null)
 
 /**
  * Answers the window's requests that come before the services are all in,
@@ -192,6 +200,18 @@ async function start(): Promise<void> {
   })
   const context = ctx
 
+  // Ahead of everything else that hears a change: whatever they say about it is in the new language.
+  store.onChange((settings) => {
+    const was = spokenNow().code
+    if (!setAppLanguage(settings.appLanguage)) return
+    log.info(`language: ${was} -> ${spokenNow().code}`)
+    context.emit({ type: 'language:changed', ...spokenNow() })
+    buildMenu(context)
+    // Changed while the services are still starting: what follows is done as they finish.
+    if (!started) return
+    settleStarterWords(context)
+    for (const service of MODULES) service.languageChanged?.()
+  })
   store.onChange((settings) => context.emit({ type: 'settings:changed', settings }))
   // The window buttons, drawn over the renderer's title row, follow its theme.
   let theme = store.get().ui.theme
@@ -208,6 +228,7 @@ async function start(): Promise<void> {
    * own start (its process, its scripts, its fonts) could not begin until
    * then. What it asks for meanwhile waits for the services (holdInvokes).
    */
+  buildMenu(context)
   createMainWindow(context.settings().ui.theme)
 
   registering = true
@@ -216,9 +237,12 @@ async function start(): Promise<void> {
       await service.register(scopeContext(context, service.name))
     } catch (err) {
       log.error(`service "${service.name}" failed to register: ${describe(err)}`)
-      context.toast('error', 'Part of AutoSermon did not start. Restart AutoSermon.')
+      context.toast('error', tr('Part of AutoSermon did not start. Restart AutoSermon.'))
     }
   }
+
+  // Before a window reads them: what the app wrote in the library itself, in the language it is in now.
+  settleStarterWords(context)
 
   // The router in place of the hold, with nothing in between; the requests held are answered after.
   ipcMain.removeHandler(IPC_INVOKE)
@@ -233,8 +257,7 @@ async function start(): Promise<void> {
     log.warn(`ipc: ${missing.length} API key(s) have no handler — ${missing.join(', ')}`)
   }
 
-  buildMenu(context)
-  menuBuilt = true
+  started = true
 
   /*
    * In order, each started once the one before is done or has had
@@ -304,14 +327,14 @@ function installCrashHandlers(): void {
   process.on('uncaughtException', (err) => {
     log.error(`uncaughtException: ${describe(err)}`)
     flushLogSync()
-    ctx?.toast('error', `Something went wrong: ${err.message}`)
+    ctx?.toast('error', tr('Something went wrong: {reason}', { reason: err.message }))
   })
 
   process.on('unhandledRejection', (reason) => {
     log.error(`unhandledRejection: ${describe(reason)}`)
     flushLogSync()
     const message = reason instanceof Error ? reason.message : String(reason)
-    ctx?.toast('error', `Something went wrong: ${message}`)
+    ctx?.toast('error', tr('Something went wrong: {reason}', { reason: message }))
   })
 
   // A helper process that died (the graphics process, a utility): logged, so the error report counts it.
@@ -374,23 +397,15 @@ if (!app.requestSingleInstanceLock()) {
   })
 
   /*
-   * F12 opens the developer tools in a development build. In a released one,
-   * CmdOrCtrl+R is held back only while Electron's default menu, with its
-   * Reload, is still in place as the services start; once the app's own menu
-   * is in (menu.ts leaves Reload out), the key reaches the page, where it is
-   * the deck's Reflow. electron-toolkit's watcher, used here before, swallowed
-   * it for good, and CmdOrCtrl+- and CmdOrCtrl+Shift+= with it: the View
-   * menu's own Zoom Out and Zoom In.
+   * F12 opens the developer tools in a development build. electron-toolkit's
+   * watcher, used here before, swallowed CmdOrCtrl+R in a released one, which
+   * is the deck's Reflow, and CmdOrCtrl+- and CmdOrCtrl+Shift+= with it: the
+   * View menu's own Zoom Out and Zoom In.
    */
-  app.on('browser-window-created', (_event, win) => {
-    const { webContents } = win
-    webContents.on('before-input-event', (event, input) => {
-      if (input.type !== 'keyDown') return
-      if (app.isPackaged) {
-        if (!menuBuilt && input.code === 'KeyR' && (input.control || input.meta)) event.preventDefault()
-        return
-      }
-      if (input.code !== 'F12') return
+  app.on('browser-window-created', (_event, { webContents }) => {
+    if (app.isPackaged) return
+    webContents.on('before-input-event', (_input, input) => {
+      if (input.type !== 'keyDown' || input.code !== 'F12') return
       if (webContents.isDevToolsOpened()) webContents.closeDevTools()
       else webContents.openDevTools({ mode: 'undocked' })
     })
@@ -401,11 +416,14 @@ if (!app.requestSingleInstanceLock()) {
 
   app
     .whenReady()
-    .then(start)
+    .then(() => {
+      restoreAccess()
+      return start()
+    })
     .catch((err) => {
       log.error(`fatal: startup failed: ${describe(err)}`)
       flushLogSync()
-      dialog.showErrorBox('AutoSermon could not start', err instanceof Error ? err.message : String(err))
+      dialog.showErrorBox(tr('AutoSermon could not start'), err instanceof Error ? err.message : String(err))
       app.exit(1)
     })
 }

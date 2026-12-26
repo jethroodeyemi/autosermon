@@ -30,18 +30,20 @@
 }
 
 .detHeader {
-  height: 42px;
+  min-height: 42px;
   flex: none;
   display: flex;
+  /* A longer word for Detected stands above the filters. */
+  flex-wrap: wrap;
   align-items: center;
-  gap: 8px;
-  padding: 0 12px;
+  gap: 6px 8px;
+  padding: 7px 12px;
   border-bottom: 1px solid var(--border);
 }
 
 .detTitle {
-  flex: 1;
-  min-width: 0;
+  flex: 1 0 auto;
+  max-width: 100%;
   font-weight: 600;
   font-size: 13px;
   letter-spacing: -0.01em;
@@ -62,8 +64,10 @@
 .togRow {
   display: flex;
   align-items: center;
-  gap: 10px;
-  height: 28px;
+  gap: 0 10px;
+  /* A label and its chip that do not fit side by side in a language go on two lines. */
+  flex-wrap: wrap;
+  min-height: 28px;
   padding: 0 6px;
   border: 0;
   border-radius: var(--r);
@@ -76,8 +80,8 @@
   background: var(--row-hover);
 }
 .togLabel {
-  flex: 1;
-  min-width: 0;
+  flex: 1 0 auto;
+  max-width: calc(100% - 50px);
   height: 28px;
   padding: 0;
   border: 0;

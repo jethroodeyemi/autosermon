@@ -9,6 +9,10 @@
  * feature.
  */
 import { makeId } from '../../../shared/defaults'
+import { baseLanguage, sermonLanguage } from '../../../shared/languages'
+import { isUnspaced, plainWords } from '../../../shared/words'
+import { heardLanguage } from '../bible/spoken'
+import { wordsHeard } from '../director/heard-words'
 import type { ServiceContext } from '../../context'
 import type { AiNote } from '../../../shared/types'
 
@@ -64,9 +68,23 @@ const extractJson = (raw: string): Record<string, unknown> | null => {
  * taken off here rather than left to the wording of a prompt.
  */
 const LABEL = /^\s*(?:point|application|quote|summary|note|key point|takeaway)\s*[:–-]\s+/i
+/** The same in the language the note was asked for in. */
+const OTHER_LABEL =
+  /^\s*(?:punto(?: clave)?|aplicación|cita|resumen|nota|ponto(?: principal)?|aplicação|citação|resumo|citation|résumé|punkt|anwendung|zitat|zusammenfassung|notiz|applicazione|citazione|riassunto|sintesi|punt|toepassing|citaat|samenvatting|notitie|zastosowanie|cytat|podsumowanie|notatka|punct|aplicație|citat|rezumat|notă|пункт|мысль|применение|цитата|итог|резюме|заметка|요점|적용|인용|요약|메모|要点|要點|应用|應用|引用|引言|总结|總結|小结|小結|笔记|筆記|適用|まとめ|要約|メモ|ý chính|điểm|áp dụng|trích dẫn|tóm tắt|ghi chú|poin|penerapan|kutipan|ringkasan|catatan|aplikasyon|sipi|buod|tala|hoja|matumizi|nukuu|muhtasari|dokezo)\s*(?:：\s*|[:–-]\s+)/iu
+
+/** The sermon's language by its English name, for the prompt; null for English, which the prompt is written for. */
+const otherLanguage = (code: string): string | null => {
+  const base = baseLanguage(code)
+  if (base === 'en') return null
+  try {
+    return new Intl.DisplayNames(['en'], { type: 'language' }).of(base) ?? null
+  } catch {
+    return null
+  }
+}
 
 /** Marks that already end a sentence; a closing quote or bracket may follow. */
-const ENDS_SENTENCE = /[.!?…][)"'”’\]]*$/
+const ENDS_SENTENCE = /[.!?…。！？][)"'”’\]」』]*$/
 
 /**
  * A note as a sentence: a capital at the front, a stop at the back.
@@ -87,21 +105,12 @@ export const asSentence = (raw: string): string => {
   const at = text.search(/\p{L}/u)
   const capitalised =
     at < 0 ? text : text.slice(0, at) + text[at].toUpperCase() + text.slice(at + 1)
-  return ENDS_SENTENCE.test(capitalised) ? capitalised : `${capitalised}.`
+  return ENDS_SENTENCE.test(capitalised) ? capitalised : `${capitalised}${isUnspaced(text.slice(-1)) ? '。' : '.'}`
 }
 
-/**
- * Words as the lift test compares them: letters and digits, nothing else.
- */
-const plain = (text: string): string[] =>
-  text
-    .toLowerCase()
-    .replace(/[^\p{L}\p{N}\s]/gu, ' ')
-    .split(/\s+/)
-    .filter(Boolean)
-
-/** How many of the transcript's own words in a row make a note a lift. */
+/** How many of the transcript's own words in a row make a note a lift, and how many characters where there are no words. */
 const LIFT_WORDS = 6
+const LIFT_CHARACTERS = 12
 
 /**
  * Whether a note was cut out of the transcript rather than written.
@@ -119,11 +128,12 @@ const LIFT_WORDS = 6
  * cut. A congregation reading a wall is better served by a blank one.
  */
 const liftedFrom = (note: string, transcript: string): boolean => {
-  const words = plain(note)
-  if (words.length < LIFT_WORDS) return false
-  const said = ` ${plain(transcript).join(' ')} `
-  for (let at = 0; at + LIFT_WORDS <= words.length; at += 1) {
-    if (said.includes(` ${words.slice(at, at + LIFT_WORDS).join(' ')} `)) return true
+  const words = plainWords(note)
+  const lift = isUnspaced(note) ? LIFT_CHARACTERS : LIFT_WORDS
+  if (words.length < lift) return false
+  const said = ` ${plainWords(transcript).join(' ')} `
+  for (let at = 0; at + lift <= words.length; at += 1) {
+    if (said.includes(` ${words.slice(at, at + lift).join(' ')} `)) return true
   }
   return false
 }
@@ -138,12 +148,16 @@ const liftedFrom = (note: string, transcript: string): boolean => {
  * be a clause.
  */
 const endsMidThought = (text: string): boolean => {
-  const clauses = text.replace(/[)"'”’\]]*[.!?…]\s*$/, '').split(/[,;:—]\s*/)
+  const clauses = text.replace(/[)"'”’\]」』]*[.!?…。！？]\s*$/, '').split(/[,;:—，；：、]\s*/)
   // A note with no clause break is judged on its words, not on its ending:
   // "Rejoice." is short, not truncated.
   if (clauses.length < 2) return false
-  return plain(clauses[clauses.length - 1] ?? '').length < 2
+  // Where a verb holds its subject one word is a clause: "él nos ama, oremos", 우리를 사랑하시며, 구원하십니다.
+  const least = VERB_ALONE.has(baseLanguage(heardLanguage() ?? 'en')) ? 1 : 2
+  return plainWords(clauses[clauses.length - 1] ?? '').length < least
 }
+/** Not English, German, Dutch or French, whose verbs have a word before them, nor Vietnamese or Indonesian. */
+const VERB_ALONE = new Set(['es', 'pt', 'it', 'ro', 'pl', 'ru', 'ko', 'ja', 'zh', 'tl', 'sw'])
 
 export const readNotes = (
   payload: Record<string, unknown>,
@@ -161,7 +175,7 @@ export const readNotes = (
      * quotation mark it then fails to close, and they go on the wall exactly
      * as written: "Lord in heaven has said, \." was on a real projection.
      */
-    const cleaned = typeof bag.text === 'string' ? bag.text.replace(/\\/g, '').replace(LABEL, '') : ''
+    const cleaned = typeof bag.text === 'string' ? bag.text.replace(/\\/g, '').replace(LABEL, '').replace(OTHER_LABEL, '') : ''
     const text = asSentence(cleaned)
     if (!text) continue
     /*
@@ -256,6 +270,7 @@ export const createNotes = (ctx: ServiceContext, sinkNow: () => NoteSink): Notes
       const already = memory.length
         ? `\n\nAlready captured (do not repeat these):\n- ${memory.slice(-6).join('\n- ')}`
         : ''
+      const language = otherLanguage(sermonLanguage(ctx.settings()))
       const defaults = ai.defaults()
       const res = await ai.complete({
         provider: defaults.provider,
@@ -273,7 +288,7 @@ export const createNotes = (ctx: ServiceContext, sinkNow: () => NoteSink): Notes
               'what the preacher meant.\n\n' +
               'Every note is READ OFF A SCREEN BY A CONGREGATION, so write it, do not cut it out. A note ' +
               'must be a complete, grammatical sentence that stands on its own without the transcript ' +
-              'beside it, in your own plain English, correctly spelled and punctuated. Never copy a run of ' +
+              `beside it, in your own plain ${language ?? 'English'}, correctly spelled and punctuated. Never copy a run of ` +
               'words from the transcript as a note, never begin mid-clause, and never end mid-thought. If ' +
               'what was said is too garbled or too unfinished to state as a sentence, leave it out.\n\n' +
               'Return between 0 and 4 notes, at most 20 words each. Classify each one with "type": "point" ' +
@@ -284,6 +299,7 @@ export const createNotes = (ctx: ServiceContext, sinkNow: () => NoteSink): Notes
               '"Point:", "Application:" or any other label. Every note begins with a capital letter and ends with a full stop, question mark or exclamation mark. Do not mention the preacher or the transcript — ' +
               'write what was taught, not that somebody taught it. If nothing is worth capturing, return an ' +
               'empty list.\n' +
+              (language ? `The sermon is in ${language}: write every note in ${language}.\n` : '') +
               'Reply with strict JSON only: {"notes":[{"text":"...","type":"point"}]}.' +
               already
           },
@@ -337,7 +353,7 @@ export const createNotes = (ctx: ServiceContext, sinkNow: () => NoteSink): Notes
       const line = text.trim()
       if (!line || !enabled()) return
       buffer.push(line)
-      words += line.split(/\s+/).length
+      words += wordsHeard(line)
       maybeRun()
     },
 

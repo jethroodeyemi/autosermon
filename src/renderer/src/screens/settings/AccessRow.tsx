@@ -7,6 +7,7 @@
  * privacy settings, so it is read again whenever the window comes back to
  * the front.
  */
+import { tr } from '@shared/i18n'
 import React, { useCallback, useEffect, useRef, useState } from 'react'
 import type { PermissionState } from '@shared/ipc'
 import { useToast } from '@/components/ui'
@@ -14,7 +15,7 @@ import { StatusRow } from './SettingsScreen'
 
 type Kind = 'microphone' | 'camera'
 
-const NAME: Record<Kind, string> = { microphone: 'Microphone access', camera: 'Camera access' }
+const NAME: Record<Kind, string> = { get microphone() { return tr('Microphone access') }, get camera() { return tr('Camera access') } }
 
 export const AccessRow: React.FC<{ kind: Kind; onGranted?: () => void }> = ({ kind, onGranted }) => {
   const { push } = useToast()
@@ -49,7 +50,7 @@ export const AccessRow: React.FC<{ kind: Kind; onGranted?: () => void }> = ({ ki
     try {
       take(await window.autosermon['system:requestPermission'](kind))
     } catch (err) {
-      push('error', `Could not ask for access. ${err instanceof Error ? err.message : String(err)}`)
+      push('error', tr('Could not ask for access. {reason}', { reason: err instanceof Error ? err.message : String(err) }))
     } finally {
       setBusy(false)
     }
@@ -59,9 +60,9 @@ export const AccessRow: React.FC<{ kind: Kind; onGranted?: () => void }> = ({ ki
   return (
     <StatusRow
       label={NAME[kind]}
-      status={state === 'unknown' ? 'Not allowed yet' : 'Not allowed'}
+      status={state === 'unknown' ? tr('Not allowed yet') : tr('Not allowed')}
       tone="warn"
-      button="Allow"
+      button={tr('Allow')}
       busy={busy}
       onClick={() => void ask()}
     />

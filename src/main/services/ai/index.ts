@@ -17,6 +17,7 @@
  *    is the authoritative fast path, and the cache only ever adds providers
  *    that a key was actually found for (an env var, say).
  */
+import { tr, trn } from '../../../shared/i18n'
 import type {
   AiCompletionRequest,
   AiCompletionResponse,
@@ -31,7 +32,7 @@ import type {
 } from '@shared/types'
 import { CLOUD_AI_LIVE } from '@shared/cloud'
 import { pickAiProvider } from '@shared/ai-choice'
-import { CLOUD_INACTIVE } from '@shared/entitlements'
+import { cloudInactive } from '@shared/entitlements'
 import { makeId } from '@shared/defaults'
 import type { ServiceContext, ServiceModule } from '../../context'
 import { log } from '../../log'
@@ -39,8 +40,8 @@ import { createAssistant, type Assistant } from './assistant'
 import { pingOllama } from './ollama'
 import {
   AiError,
-  CLOUD_NOT_CONNECTED,
-  CLOUD_UNREACHABLE,
+  cloudNotConnected,
+  cloudUnreachable,
   DEFAULT_MODELS,
   hasEnvKey,
   KEYLESS_PROVIDERS,
@@ -88,7 +89,7 @@ let probing: Promise<void> | null = null
 let stopWatchingOllama: (() => void) | null = null
 
 const ctxOrThrow = (): ServiceContext => {
-  if (!ctxRef) throw new Error('The AI service is not registered yet.')
+  if (!ctxRef) throw new Error(tr('The AI service is not registered yet.'))
   return ctxRef
 }
 
@@ -256,7 +257,7 @@ const complete = async (req: AiCompletionRequest): Promise<AiCompletionResponse>
   const model = req.model?.trim() || (provider === chosen.provider ? chosen.model : modelFor(provider))
 
   if (!Array.isArray(req.messages) || req.messages.length === 0) {
-    throw new Error('An AI request needs at least one message.')
+    throw new Error(tr('An AI request needs at least one message.'))
   }
 
   /*
@@ -274,7 +275,7 @@ const complete = async (req: AiCompletionRequest): Promise<AiCompletionResponse>
       // "sign in" to someone who is signed in would send them the wrong way.
       const account = ctx.services.account?.state()
       if (provider === 'cloud' && CLOUD_AI_LIVE && account?.signedIn && !account.active) {
-        throw new AiError('cloud', CLOUD_INACTIVE)
+        throw new AiError('cloud', cloudInactive())
       }
       throw noProviderError(provider)
     }
@@ -294,7 +295,7 @@ const complete = async (req: AiCompletionRequest): Promise<AiCompletionResponse>
   if (!key && provider === 'cloud') {
     // Signed in but no bearer means the refresh could not reach the gateway.
     const signedIn = ctx.services.account?.state().signedIn === true
-    throw new AiError('cloud', signedIn ? CLOUD_UNREACHABLE : CLOUD_NOT_CONNECTED)
+    throw new AiError('cloud', signedIn ? cloudUnreachable() : cloudNotConnected())
   }
   if (!key && !KEYLESS_PROVIDERS.has(provider)) throw missingKeyError(provider)
 
@@ -431,7 +432,7 @@ const mod: ServiceModule = {
 
     ctx.handle('ai:models', async (provider: AiProviderId): Promise<AiProviderInfo> => {
       if (!PROVIDER_IDS.includes(provider)) {
-        return { id: provider, name: String(provider), configured: false, models: [], error: 'Unknown provider.' }
+        return { id: provider, name: String(provider), configured: false, models: [], error: tr('Unknown provider.') }
       }
       if (provider === 'ollama') await probeOllama()
       const cached = modelCache.get(provider)
@@ -442,7 +443,7 @@ const mod: ServiceModule = {
     })
 
     ctx.handle('ai:testProvider', async (provider: AiProviderId) => {
-      if (!PROVIDER_IDS.includes(provider)) return { ok: false, error: 'Unknown provider.', models: 0 }
+      if (!PROVIDER_IDS.includes(provider)) return { ok: false, error: tr('Unknown provider.'), models: 0 }
       modelCache.delete(provider)
       const entry = await fetchModels(provider)
       if (entry.error) {
@@ -450,11 +451,11 @@ const mod: ServiceModule = {
         return { ok: false, error: entry.error, models: entry.models.length }
       }
       if (entry.models.length === 0) {
-        const error = `${PROVIDER_LABELS[provider]} has no models available.`
+        const error = tr('{provider} has no models available.', { provider: PROVIDER_LABELS[provider] })
         ctx.toast('warn', error)
         return { ok: false, error, models: 0 }
       }
-      ctx.toast('success', `${PROVIDER_LABELS[provider]} connected. ${entry.models.length} models available.`)
+      ctx.toast('success', trn(entry.models.length, '{provider} connected. {n} models available.', '{provider} connected. {n} models available.', { provider: PROVIDER_LABELS[provider] }))
       return { ok: true, models: entry.models.length }
     })
 
@@ -481,10 +482,10 @@ const mod: ServiceModule = {
     /* ------------------------------------------------------ assistant */
 
     ctx.handle('ai:assistant', async (prompt: string, context: Record<string, unknown>, conversationId: string) => {
-      if (!assistant) return { text: 'The assistant is not available yet.', actions: [] }
+      if (!assistant) return { text: tr('The assistant is not available yet.'), actions: [] }
       if (!ctx.settings().ai.assistantEnabled) {
         return {
-          text: 'The assistant is turned off. Turn it on in Settings → AI providers.',
+          text: tr('The assistant is turned off. Turn it on in Settings → AI providers.'),
           actions: [{ name: 'navigate', args: { screen: 'settings', page: 'ai' } }]
         }
       }
@@ -492,12 +493,12 @@ const mod: ServiceModule = {
     })
 
     ctx.handle('ai:assistantResult', async (conversationId: string, results: AiToolResult[]) => {
-      if (!assistant) return { text: 'The assistant is not available yet.', actions: [] }
+      if (!assistant) return { text: tr('The assistant is not available yet.'), actions: [] }
       return assistant.submitResults(conversationId, Array.isArray(results) ? results : [])
     })
 
     ctx.handle('ai:assistantConfirm', async (conversationId: string, confirmationId: string, accepted: boolean) => {
-      if (!assistant) return { text: 'The assistant is not available yet.', actions: [] }
+      if (!assistant) return { text: tr('The assistant is not available yet.'), actions: [] }
       return assistant.confirm(String(conversationId ?? ''), String(confirmationId ?? ''), accepted === true)
     })
 
@@ -517,7 +518,7 @@ const mod: ServiceModule = {
       try {
         return await tools.slidesFromText(text ?? '', templateId ?? null, hint)
       } catch (err) {
-        if (!isCancelled(err)) ctx.toast('error', `Slides: ${errorMessage(err)}`)
+        if (!isCancelled(err)) ctx.toast('error', tr('Slides: {reason}', { reason: errorMessage(err) }))
         return []
       }
     })
@@ -557,7 +558,7 @@ const mod: ServiceModule = {
       if (!session) {
         ctx.toast(
           'warn',
-          sessionId ? 'That transcript could not be opened. Pick another one.' : 'Nothing to recap. Start a transcript first.'
+          sessionId ? tr('That transcript could not be opened. Pick another one.') : tr('Nothing to recap. Start a transcript first.')
         )
         return []
       }
@@ -575,7 +576,7 @@ const mod: ServiceModule = {
                 content:
                   'You rewrite sermon notes as slide bullets for a congregation to read on a screen. ' +
                   'Keep the preacher’s meaning and vocabulary. One line each, under twelve words, no ' +
-                  'numbering, no commentary. Reply with one bullet per line and nothing else.'
+                  'numbering, no commentary. Write in the language the notes are in. Reply with one bullet per line and nothing else.'
               },
               { role: 'user', content: [`Sermon: ${title}`, '', ...points].join(NEWLINE) }
             ],
@@ -591,7 +592,7 @@ const mod: ServiceModule = {
       })
 
       if (slides.length === 0) {
-        ctx.toast('info', 'Nothing to recap. No points or verses were found.')
+        ctx.toast('info', tr('Nothing to recap. No points or verses were found.'))
         return []
       }
       // Cloud's polish was metered by the gateway as it answered; a church's
@@ -605,7 +606,7 @@ const mod: ServiceModule = {
       try {
         return await tools.proofread(source)
       } catch (err) {
-        if (!isCancelled(err)) ctx.toast('error', `Proofread: ${errorMessage(err)}`)
+        if (!isCancelled(err)) ctx.toast('error', tr('Proofread: {reason}', { reason: errorMessage(err) }))
         // Handing the original text back keeps the caller's editor intact.
         return { text: source, changes: [] }
       }
@@ -616,7 +617,7 @@ const mod: ServiceModule = {
       try {
         return await tools.scheduleFromImage(path)
       } catch (err) {
-        if (!isCancelled(err)) ctx.toast('error', `Schedule: ${errorMessage(err)}`)
+        if (!isCancelled(err)) ctx.toast('error', tr('Schedule: {reason}', { reason: errorMessage(err) }))
         return []
       }
     })
@@ -639,7 +640,7 @@ const mod: ServiceModule = {
         try {
           return await tools.slidesFromText(text ?? '', templateId ?? null, hint, draft)
         } catch (err) {
-          if (!isCancelled(err)) ctx.toast('error', `Slides: ${errorMessage(err)}`)
+          if (!isCancelled(err)) ctx.toast('error', tr('Slides: {reason}', { reason: errorMessage(err) }))
           return []
         }
       },
@@ -663,7 +664,7 @@ const mod: ServiceModule = {
         const chosen = defaults()
         const models = await listModels(chosen.provider).catch(() => [])
         const model = pickVisionModel(models, chosen.model)
-        if (!model) throw new AiError(chosen.provider, `${PROVIDER_LABELS[chosen.provider]} has no model that can see pictures.`)
+        if (!model) throw new AiError(chosen.provider, tr('{provider} has no model that can see pictures.', { provider: PROVIDER_LABELS[chosen.provider] }))
         const res = await complete({
           provider: chosen.provider,
           model,

@@ -111,6 +111,19 @@ mac:
     NSLocalNetworkUsageDescription: AutoSermon serves the audience display and remote control to other devices on your network.
     NSAppleEventsUsageDescription: AutoSermon asks PowerPoint to draw your slides when you import a presentation.
 
+# The Mac App Store's copy: `npx electron-builder --mac mas --arm64`, after
+# scripts/mas-bundle.mjs has put the speech engine and the encoder in build-mas/.
+# Apple silicon only, from macOS 14, which is what the speech engine is built for.
+mas:
+  hardenedRuntime: false
+  entitlements: build/entitlements.mas.plist
+  entitlementsInherit: build/entitlements.mas.inherit.plist
+  artifactName: ${productName}-${version}-app-store.${ext}
+  # Its Info.plist is written from the `mac` section above; what differs is in scripts/after-pack.cjs.
+  extraResources:
+    - from: build-mas
+      to: bundled
+
 dmg:
   artifactName: ${productName}-${version}-${arch}.${ext}
   contents:
@@ -150,7 +163,7 @@ appx:
   publisherDisplayName: AutoSermon
   displayName: AutoSermon
   backgroundColor: transparent
-  languages: [en-US]
+  languages: [en-US, es, pt-BR, fr, de, it, nl, pl, ro, ru, ko, zh-Hans, ja, vi, id, fil, sw]
   minVersion: 10.0.17763.0
   maxVersionTested: 10.0.26100.0
   artifactName: ${productName}-${version}-${arch}.${ext}

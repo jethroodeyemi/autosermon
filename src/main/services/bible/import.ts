@@ -17,6 +17,7 @@
  * the unit tests call these directly.
  */
 import { BOOKS, findBook } from './books'
+import { bookInAnyLanguage } from './spoken'
 import type { VerseRow } from './kjv'
 
 /* ------------------------------------------------------------ book codes */
@@ -45,7 +46,8 @@ const OSIS_INDEX = new Map(OSIS_BOOKS.map((code, i) => [code.toLowerCase(), i + 
 
 /**
  * A book named any way a table might name it: a canonical name or alias, a
- * USFM or OSIS identifier, or its number 1–66. 0 when it is none of those.
+ * USFM or OSIS identifier, its name in another language, or its number 1–66.
+ * 0 when it is none of those.
  */
 export const resolveBookCell = (raw: string): number => {
   const s = raw.trim()
@@ -54,7 +56,7 @@ export const resolveBookCell = (raw: string): number => {
     const n = Number(s)
     return n >= 1 && n <= BOOKS.length ? n : 0
   }
-  return USFM_INDEX.get(s.toUpperCase()) ?? OSIS_INDEX.get(s.toLowerCase()) ?? findBook(s)?.index ?? 0
+  return USFM_INDEX.get(s.toUpperCase()) ?? OSIS_INDEX.get(s.toLowerCase()) ?? findBook(s)?.index ?? bookInAnyLanguage(s)?.index ?? 0
 }
 
 const collapse = (text: string): string => text.replace(/\s+/g, ' ').trim()
@@ -64,7 +66,12 @@ const collapse = (text: string): string => text.replace(/\s+/g, ' ').trim()
  * space where it was — "without form , and void" — and no typography puts
  * one before a comma or a full stop.
  */
-const verseText = (text: string): string => collapse(text).replace(/ ([,.])/g, '$1')
+const verseText = (text: string): string => collapse(text).replace(/ ([,.])/g, '$1').replace(UNSPACED_BREAK, '')
+/** Where a line of Chinese or Japanese was broken at its own punctuation, which needs no space. The one the Union Version prints before 神 stays. */
+const UNSPACED_BREAK = /(?<=[。、，；：！？」』）]) (?!神)(?=[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}「『（])| (?=[。、，；：！？」』）])/gu
+
+/** Tags round words within a line, where nothing stood between them and the next letter. Any other tag parts words. */
+const WITHIN_LINE = /<\/?(?:w|seg|hi|divineName|transChange|foreign|name|q|a|abbr|inscription|mentioned|gr|style)\b[^>]*>/gi
 
 /* ----------------------------------------------------------------- USFM */
 
@@ -105,8 +112,8 @@ export interface UsfmResult {
  * Verse rows out of USFM text.
  *
  * Verses are cut at `\v` and `\c`; a verse split into parts (`\v 1a`,
- * `\v 1b`) stays one verse, and a bridge (`\v 1-2`) is filed under its first
- * number. A book that is not one of the 66 — the deuterocanon, front matter,
+ * `\v 1b`) stays one verse, and a bridge (`\v 1-2`) is one text filed under its
+ * first number. A book that is not one of the 66 — the deuterocanon, front matter,
  * a glossary — contributes nothing.
  */
 export const rowsFromUsfm = (raw: string): UsfmResult => {
@@ -117,6 +124,7 @@ export const rowsFromUsfm = (raw: string): UsfmResult => {
   let book = 0
   let chapter = 0
   let verse = 0
+  let to = 0
   let buf: string[] = []
 
   const flush = (): void => {
@@ -125,7 +133,7 @@ export const rowsFromUsfm = (raw: string): UsfmResult => {
     if (!book || !verse || !t) return
     const c = chapter || (BOOKS[book - 1]?.chapters === 1 ? 1 : 0)
     if (!c) return
-    rows.push({ b: book, c, v: verse, t })
+    rows.push(to > verse ? { b: book, c, v: verse, t, to } : { b: book, c, v: verse, t })
   }
 
   for (const rawLine of text.split(/\r?\n/)) {
@@ -162,7 +170,7 @@ export const rowsFromUsfm = (raw: string): UsfmResult => {
       if (m[3] === '*') continue // the end of a character style; its words are kept
 
       if (name === 'c' || name === 'v') {
-        const num = (name === 'c' ? /^\s+(\d+)\s?/ : /^\s+(\d+)[a-z]?(?:\s*[-–,]\s*\d+[a-z]?)?\s?/).exec(
+        const num = (name === 'c' ? /^\s+(\d+)\s?/ : /^\s+(\d+)[a-z]?(?:\s*[-–,]\s*(\d+)[a-z]?)?\s?/).exec(
           source.slice(at)
         )
         if (!num) continue
@@ -175,6 +183,7 @@ export const rowsFromUsfm = (raw: string): UsfmResult => {
         } else if (n !== verse) {
           flush()
           verse = n
+          to = Number(num[2] ?? 0)
         }
         USFM_MARKER.lastIndex = at
         continue
@@ -260,7 +269,7 @@ export const rowsFromBibleXml = (raw: string, format: 'zefania' | 'opensong'): B
       if (!(c > 0)) continue
       for (const verse of elements(chapter[2] ?? '', verseTag)) {
         const v = Number.parseInt(attribute(verse[1] ?? '', zefania ? 'vnumber' : 'n') ?? '', 10)
-        const body = (verse[2] ?? '').replace(/<NOTE\b[\s\S]*?<\/NOTE>/gi, ' ').replace(/<[^>]+>/g, ' ')
+        const body = (verse[2] ?? '').replace(/<NOTE\b[\s\S]*?<\/NOTE>/gi, ' ').replace(WITHIN_LINE, '').replace(/<[^>]+>/g, ' ')
         const t = verseText(decodeXml(body))
         if (v > 0 && t) result.rows.push({ b, c, v, t })
       }
@@ -287,16 +296,22 @@ const attribute = (attrs: string, name: string): string | undefined => {
   return m ? (m[1] ?? m[2]) : undefined
 }
 
-/** "Gen.1.1", "KJV:Gen.1.1", "Gen.1.1!a" or a merged "Gen.1.1 Gen.1.2" -> the first verse. */
-const osisVerse = (raw: string): { b: number; c: number; v: number } | null => {
-  const first = raw.trim().split(/\s+/)[0] ?? ''
-  const bare = first.slice(first.lastIndexOf(':') + 1).split('!')[0]
+/** "Gen.1.1", "KJV:Gen.1.1" or "Gen.1.1!a" (`part` a) -> the verse. */
+const osisOne = (raw: string): { b: number; c: number; v: number; part: string } | null => {
+  const [bare = '', part = ''] = raw.slice(raw.lastIndexOf(':') + 1).split('!')
   const [bookId, c, v] = bare.split('.')
   const b = OSIS_INDEX.get((bookId ?? '').toLowerCase()) ?? 0
   const chapter = Number(c)
   const number = Number(v)
   if (!b || !Number.isInteger(chapter) || !Number.isInteger(number) || chapter < 1 || number < 1) return null
-  return { b, c: chapter, v: number }
+  return { b, c: chapter, v: number, part }
+}
+/** The first verse of an osisID, and the last of a joined one ("Gen.1.1 Gen.1.2"). */
+const osisVerse = (raw: string): { b: number; c: number; v: number; part: string; to?: number } | null => {
+  const [first, ...rest] = raw.trim().split(/\s+/).map(osisOne)
+  if (!first) return null
+  const last = rest.filter((r) => r && r.b === first.b && r.c === first.c && r.v > first.v).at(-1)
+  return last ? { ...first, to: last.v } : first
 }
 
 export interface OsisResult {
@@ -340,15 +355,29 @@ export const rowsFromOsis = (raw: string): OsisResult => {
     .replace(/<rdg\b[\s\S]*?<\/rdg>/gi, ' ')
 
   const textOf = (from: number, to: number): string =>
-    verseText(decodeXml(body.slice(from, to).replace(/<[^>]*>/g, ' ')))
+    verseText(decodeXml(body.slice(from, to).replace(WITHIN_LINE, '').replace(/<[^>]*>/g, ' ')))
+  /** A verse in parts, by its place in the rows: they are read in the verse's own order, which a translation may not print them in. */
+  const parted = new Map<string, { row: number; parts: Array<[string, string]> }>()
 
   let open: { at: number; ref: string } | null = null
   const close = (to: number): void => {
     if (!open) return
-    const where = osisVerse(open.ref)
+    const found = osisVerse(open.ref)
     const t = textOf(open.at, to)
-    if (where && t) result.rows.push({ ...where, t })
     open = null
+    if (!found || !t) return
+    const { part, ...where } = found
+    if (part) {
+      const key = `${where.b}.${where.c}.${where.v}`
+      const before = parted.get(key)
+      if (before) {
+        before.parts.push([part, t])
+        result.rows[before.row]!.t = verseText(before.parts.sort((a, b) => a[0].localeCompare(b[0])).map((p) => p[1]).join(' '))
+        return
+      }
+      parted.set(key, { row: result.rows.length, parts: [[part, t]] })
+    }
+    result.rows.push({ ...where, t })
   }
 
   const tags = /<verse\b([^>]*?)\/?>|<\/verse\s*>/gi
@@ -525,7 +554,7 @@ export const rowsFromCsv = (text: string): VerseRow[] => {
 
 /* -------------------------------------------------- one verse per line */
 
-const LINE_REF = /^\s*([1-3]?\s*[A-Za-z][A-Za-z.'’]*(?:\s+(?:of\s+)?[A-Za-z.'’]+)*?)\s*(\d{1,3})\s*[:.]\s*(\d{1,3})\s*[.)\-\]]?\s+(.+?)\s*$/
+const LINE_REF = /^\s*([1-5]?\.?\s*\p{L}[\p{L}\p{M}.'’-]*(?:\s+[\p{L}\p{M}.'’-]+)*?)\s*(\d{1,3})\s*[:.,]\s*(\d{1,3})\s*[.)\-\]]?\s+(.+?)\s*$/u
 
 /**
  * Plain-text translations: one verse per line, either delimited
@@ -552,11 +581,11 @@ export const rowsFromLines = (text: string): VerseRow[] => {
 
     const match = LINE_REF.exec(line)
     if (!match) continue
-    const book = findBook(match[1])
+    const book = resolveBookCell(match[1])
     if (!book) continue
     const t = collapse(match[4])
     if (!t) continue
-    out.push({ b: book.index, c: Number.parseInt(match[2], 10), v: Number.parseInt(match[3], 10), t })
+    out.push({ b: book, c: Number.parseInt(match[2], 10), v: Number.parseInt(match[3], 10), t })
   }
   return out
 }

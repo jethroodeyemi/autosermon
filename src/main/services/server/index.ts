@@ -17,6 +17,7 @@
  *  - Nothing on this listener is reachable from the internet, and nothing it
  *    serves contains a filesystem path or a secret. See http.ts for the auth.
  */
+import { tr } from '../../../shared/i18n'
 import { createServer, type Server as HttpServer } from 'node:http'
 import { networkInterfaces } from 'node:os'
 import { app } from 'electron'
@@ -94,7 +95,7 @@ const remoteSessions: Sessions = new Map()
 const mediaSessions: Sessions = new Map()
 
 const ctxOrThrow = (): ServiceContext => {
-  if (!ctxRef) throw new Error('The server service is not registered yet.')
+  if (!ctxRef) throw new Error(tr('The server service is not registered yet.'))
   return ctxRef
 }
 
@@ -180,7 +181,7 @@ const timerState = (): TimerState | null => {
 const viaRenderer = async (key: ApiKey, ...args: unknown[]): Promise<void> => {
   const win = ctxRef?.mainWindow()
   if (!win || win.isDestroyed() || win.webContents.isDestroyed()) {
-    throw new Error('AutoSermon is not open on the computer.')
+    throw new Error(tr('AutoSermon is not open on the computer.'))
   }
   // U+2028/U+2029 are legal in JSON but terminate a line in JavaScript, so they
   // have to go back in as escape sequences rather than raw characters.
@@ -194,7 +195,7 @@ const viaRenderer = async (key: ApiKey, ...args: unknown[]): Promise<void> => {
       `return Promise.resolve(api[a[0]].apply(api,a.slice(1))).then(function(){return true})})(${literal})`,
     true
   )
-  if (done !== true) throw new Error('AutoSermon is still starting. Try again in a moment.')
+  if (done !== true) throw new Error(tr('AutoSermon is still starting. Try again in a moment.'))
 }
 
 /** How long the operator window has to make a rollover before the press is reported as failed. */
@@ -244,13 +245,13 @@ const step = (delta: number): Promise<StepResult> => {
 
 const timerOrThrow = (): NonNullable<ServiceContext['services']['timer']> => {
   const timer = ctxOrThrow().services.timer
-  if (!timer) throw new Error('AutoSermon is still starting. Try again in a moment.')
+  if (!timer) throw new Error(tr('AutoSermon is still starting. Try again in a moment.'))
   return timer
 }
 
 const timersOrThrow = (): NonNullable<ServiceContext['services']['timers']> => {
   const timers = ctxOrThrow().services.timers
-  if (!timers) throw new Error('AutoSermon is still starting. Try again in a moment.')
+  if (!timers) throw new Error(tr('AutoSermon is still starting. Try again in a moment.'))
   return timers
 }
 
@@ -261,26 +262,26 @@ const controls: Controls = {
   // Actions only when the caller is sending a slide live; a sync peer's mirror passes none.
   show: async (content, opts) => {
     const program = ctxOrThrow().services.program
-    if (!program) throw new Error('AutoSermon is still starting. Try again in a moment.')
+    if (!program) throw new Error(tr('AutoSermon is still starting. Try again in a moment.'))
     program.show(content, { actions: opts?.actions === true })
   },
 
   // Every layer, props included: what Clear means on the desk, the remote and the API.
   clear: async () => {
     const program = ctxOrThrow().services.program
-    if (!program) throw new Error('AutoSermon is still starting. Try again in a moment.')
+    if (!program) throw new Error(tr('AutoSermon is still starting. Try again in a moment.'))
     program.clearAll()
   },
 
   setProps: async (props) => {
     const program = ctxOrThrow().services.program
-    if (!program) throw new Error('AutoSermon is still starting. Try again in a moment.')
+    if (!program) throw new Error(tr('AutoSermon is still starting. Try again in a moment.'))
     program.setProps(props)
   },
 
   setMessages: async (messages) => {
     const program = ctxOrThrow().services.program
-    if (!program) throw new Error('AutoSermon is still starting. Try again in a moment.')
+    if (!program) throw new Error(tr('AutoSermon is still starting. Try again in a moment.'))
     program.setMessages(messages)
   },
 
@@ -291,12 +292,12 @@ const controls: Controls = {
     const ctx = ctxOrThrow()
     const program = ctx.services.program
     const library = ctx.services.library
-    if (!program || !library) throw new Error('AutoSermon is still starting. Try again in a moment.')
+    if (!program || !library) throw new Error(tr('AutoSermon is still starting. Try again in a moment.'))
     const message = library.getMessage(id)
     if (!message) return false
     const theme = library.messageThemeFor(message)
     if (!theme) {
-      throw Object.assign(new Error('No message themes. Add one in Settings → Themes.'), {
+      throw Object.assign(new Error(tr('No message themes. Add one in Settings → Themes.')), {
         status: 409
       })
     }
@@ -307,19 +308,19 @@ const controls: Controls = {
 
   hideMessage: async (id) => {
     const program = ctxOrThrow().services.program
-    if (!program) throw new Error('AutoSermon is still starting. Try again in a moment.')
+    if (!program) throw new Error(tr('AutoSermon is still starting. Try again in a moment.'))
     program.hideMessage(id)
   },
 
   clearMessages: async () => {
     const program = ctxOrThrow().services.program
-    if (!program) throw new Error('AutoSermon is still starting. Try again in a moment.')
+    if (!program) throw new Error(tr('AutoSermon is still starting. Try again in a moment.'))
     program.clearMessages()
   },
 
   setStageMessage: async (text) => {
     const program = ctxOrThrow().services.program
-    if (!program) throw new Error('AutoSermon is still starting. Try again in a moment.')
+    if (!program) throw new Error(tr('AutoSermon is still starting. Try again in a moment.'))
     program.setStageMessage(text)
   },
 
@@ -334,7 +335,7 @@ const controls: Controls = {
   showProp: async (id) => {
     const ctx = ctxOrThrow()
     const program = ctx.services.program
-    if (!program) throw new Error('AutoSermon is still starting. Try again in a moment.')
+    if (!program) throw new Error(tr('AutoSermon is still starting. Try again in a moment.'))
     const prop = ctx.services.library?.getProp(id)
     if (!prop) return false
     program.showProp(prop)
@@ -343,25 +344,25 @@ const controls: Controls = {
 
   hideProp: async (id) => {
     const program = ctxOrThrow().services.program
-    if (!program) throw new Error('AutoSermon is still starting. Try again in a moment.')
+    if (!program) throw new Error(tr('AutoSermon is still starting. Try again in a moment.'))
     program.hideProp(id)
   },
 
   clearProps: async () => {
     const program = ctxOrThrow().services.program
-    if (!program) throw new Error('AutoSermon is still starting. Try again in a moment.')
+    if (!program) throw new Error(tr('AutoSermon is still starting. Try again in a moment.'))
     program.clearProps()
   },
 
   showMedia: async (media) => {
     const program = ctxOrThrow().services.program
-    if (!program) throw new Error('AutoSermon is still starting. Try again in a moment.')
+    if (!program) throw new Error(tr('AutoSermon is still starting. Try again in a moment.'))
     program.showMedia(media)
   },
 
   clearMedia: async () => {
     const program = ctxOrThrow().services.program
-    if (!program) throw new Error('AutoSermon is still starting. Try again in a moment.')
+    if (!program) throw new Error(tr('AutoSermon is still starting. Try again in a moment.'))
     program.clearMedia()
   },
 
@@ -376,7 +377,7 @@ const controls: Controls = {
 
   clearSlide: async () => {
     const program = ctxOrThrow().services.program
-    if (!program) throw new Error('AutoSermon is still starting. Try again in a moment.')
+    if (!program) throw new Error(tr('AutoSermon is still starting. Try again in a moment.'))
     program.clearSlide()
   },
 
@@ -426,7 +427,7 @@ const controls: Controls = {
 
   timerSession: async (sessionId) => {
     const timer = ctxOrThrow().services.timer
-    if (!timer) throw new Error('AutoSermon is still starting. Try again in a moment.')
+    if (!timer) throw new Error(tr('AutoSermon is still starting. Try again in a moment.'))
     timer.startSession(sessionId)
   },
 
@@ -699,10 +700,10 @@ const startServer = async (): Promise<ServerStatus> => {
       listeningPort = 0
       const message =
         code === 'EADDRINUSE'
-          ? `Port ${wanted} is already in use. Pick another port in Settings → Network.`
+          ? tr('Port {port} is already in use. Pick another port in Settings → Network.', { port: wanted })
           : code === 'EACCES'
-            ? `Port ${wanted} is not allowed. Choose a port above 1024 in Settings → Network.`
-            : 'Could not start the local server.'
+            ? tr('Port {port} is not allowed. Choose a port above 1024 in Settings → Network.', { port: wanted })
+            : tr('Could not start the local server.')
       ctx.toast('error', message)
       startError = message
       log.error(`server: listen on ${wanted} failed: ${describe(err)}`)
@@ -939,7 +940,7 @@ const mod: ServiceModule = {
         // The toast has already gone out; hand the caller the real state back
         // so a failed start does not leave the UI showing a spinner.
         log.error(`server: start failed: ${describe(err)}`)
-        if (!httpServer && !startError) startError = 'Could not start the local server.'
+        if (!httpServer && !startError) startError = tr('Could not start the local server.')
         return status()
       }
     })
@@ -949,7 +950,7 @@ const mod: ServiceModule = {
         return await stopServer()
       } catch (err) {
         log.error(`server: stop failed: ${describe(err)}`)
-        ctx.toast('error', 'Could not stop the local server.')
+        ctx.toast('error', tr('Could not stop the local server.'))
         return status()
       }
     })
@@ -961,7 +962,7 @@ const mod: ServiceModule = {
         return await scan()
       } catch (err) {
         log.error(`server: scan failed: ${describe(err)}`)
-        ctx.toast('error', 'Could not search the network. Check the network connection.')
+        ctx.toast('error', tr('Could not search the network. Check the network connection.'))
         return []
       }
     })

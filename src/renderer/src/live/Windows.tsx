@@ -3,6 +3,7 @@
  * every source below them. The Live page's, where a click switches, and a
  * Live screen's (Settings → Outputs), which only shows.
  */
+import { tr } from '@shared/i18n'
 import React, { useEffect, useRef } from 'react'
 import type { SwitcherCommand, SwitcherSource, SwitcherView } from '@shared/switcher'
 import { onAirShares } from '@shared/switcher-picture'
@@ -81,7 +82,7 @@ const Monitor: React.FC<WindowsProps & { of: 'preview' | 'program' }> = ({ view,
         )}
       </div>
       {of === 'program' && over?.(null)}
-      <span className={css.label}>{of === 'program' ? 'Program' : 'Preview'}</span>
+      <span className={css.label}>{of === 'program' ? tr('Program') : tr('Preview')}</span>
     </div>
   )
 }
@@ -93,7 +94,7 @@ const Tile: React.FC<WindowsProps & { source: SwitcherSource; onAir: boolean }> 
     <div
       className={cx(css.tile, act && css.clickable, onAir ? css.onProgram : view.preview === source.key && css.onPreview)}
       data-source={source.key}
-      title={act ? `${source.long}: click for Preview, double-click to cut to air` : undefined}
+      title={act ? tr('{source}: click for Preview, double-click to cut to air', { source: source.long }) : undefined}
       onClick={act && (() => act({ kind: 'preview', source: source.key }))}
       onDoubleClick={act && (() => act({ kind: 'program', source: source.key }))}
     >

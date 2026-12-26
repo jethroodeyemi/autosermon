@@ -5,6 +5,7 @@
  * the looks messages are shown in. Both open in the same editor the slides
  * do, and both are kept with the library.
  */
+import { tr, trn } from '@shared/i18n'
 import React, { useState } from 'react'
 import type { MessageTheme, Prop, Slide } from '@shared/types'
 import { CANVAS } from '@shared/defaults'
@@ -40,7 +41,7 @@ const DesignCard: React.FC<{
 }> = ({ id, name, slide, message, onEdit, onDuplicate, menu }) => {
   const resolveAsset = useAssetResolver()
   return (
-    <div className={c.themeCard} data-design={id} title="Right-click for options" onContextMenu={menu}>
+    <div className={c.themeCard} data-design={id} title={tr('Right-click for options')} onContextMenu={menu}>
       <div style={CHECKER}>
         <SlideViewAuto transparency still
           frame={CANVAS}
@@ -49,10 +50,10 @@ const DesignCard: React.FC<{
           message={message ? { layerId: message.layerId, text: message.text, values: {} } : undefined}
         />
         <div className={c.themeOverlay}>
-          <button type="button" className={`${c.circleBtn} ${c.circleBtnPrimary}`} title="Edit" onClick={onEdit}>
+          <button type="button" className={`${c.circleBtn} ${c.circleBtnPrimary}`} title={tr('Edit')} onClick={onEdit}>
             ✎
           </button>
-          <button type="button" className={c.circleBtn} title="Duplicate" onClick={onDuplicate}>
+          <button type="button" className={c.circleBtn} title={tr('Duplicate')} onClick={onDuplicate}>
             ⧉
           </button>
         </div>
@@ -79,14 +80,14 @@ export const PropsThemesTab: React.FC<{ tabs: React.ReactNode }> = ({ tabs }) =>
       const saved = await saveProp(blankProp())
       openOverlayEditor('prop', saved.id)
     } catch (err) {
-      push('error', `Could not make a prop. ${errorText(err)}`)
+      push('error', tr('Could not make a prop. {reason}', { reason: errorText(err) }))
     }
   }
 
   const duplicate = (p: Prop): void => {
     void saveProp(copyProp(p, props)).then(
-      () => push('success', `Duplicated “${p.name}”.`),
-      (err: unknown) => push('error', `Could not duplicate. ${errorText(err)}`)
+      () => push('success', tr('Duplicated “{name}”.', { name: p.name })),
+      (err: unknown) => push('error', tr('Could not duplicate. {reason}', { reason: errorText(err) }))
     )
   }
 
@@ -94,20 +95,20 @@ export const PropsThemesTab: React.FC<{ tabs: React.ReactNode }> = ({ tabs }) =>
   const rename = (p: Prop, name: string): void => {
     const latest = props.find((x) => x.id === p.id) ?? p
     void saveProp({ ...latest, name }).catch((err: unknown) =>
-      push('error', `Could not rename “${p.name}”. ${errorText(err)}`)
+      push('error', tr('Could not rename “{name}”. {reason}', { name: p.name, reason: errorText(err) }))
     )
   }
 
   const remove = (p: Prop): void => {
-    void deleteProp(p.id).catch((err: unknown) => push('error', `Could not delete “${p.name}”. ${errorText(err)}`))
+    void deleteProp(p.id).catch((err: unknown) => push('error', tr('Could not delete “{name}”. {reason}', { name: p.name, reason: errorText(err) })))
   }
 
   const menuFor = (p: Prop): MenuItemSpec[] => [
-    { label: 'Edit', onSelect: () => openOverlayEditor('prop', p.id) },
-    { label: 'Duplicate', onSelect: () => duplicate(p) },
-    { label: 'Rename', onSelect: () => setRenaming(p) },
+    { label: tr('Edit'), onSelect: () => openOverlayEditor('prop', p.id) },
+    { label: tr('Duplicate'), onSelect: () => duplicate(p) },
+    { label: tr('Rename'), onSelect: () => setRenaming(p) },
     { sep: true },
-    { label: 'Delete', danger: true, onSelect: () => setDeleting(p) }
+    { label: tr('Delete'), danger: true, onSelect: () => setDeleting(p) }
   ]
 
   return (
@@ -116,19 +117,19 @@ export const PropsThemesTab: React.FC<{ tabs: React.ReactNode }> = ({ tabs }) =>
         id="themes"
         actions={
           <Button variant="primary" onClick={() => void create()}>
-            + New prop
+            {tr('+ New prop')}
           </Button>
         }
       />
       {tabs}
       <Stack>
-        <Card title="Props">
+        <Card title={tr('Props')}>
           {props.length === 0 ? (
             <div style={{ padding: '16px 20px' }}>
               <Empty dashed>
-                No props yet
+                {tr('No props yet')}
                 <Button variant="primary" size="sm" onClick={() => void create()}>
-                  + New prop
+                  {tr('+ New prop')}
                 </Button>
               </Empty>
             </div>
@@ -147,7 +148,7 @@ export const PropsThemesTab: React.FC<{ tabs: React.ReactNode }> = ({ tabs }) =>
               ))}
               <button type="button" className={c.themeNew} onClick={() => void create()}>
                 <span className={c.themeNewPlus}>+</span>
-                New prop
+                {tr('New prop')}
               </button>
             </div>
           )}
@@ -156,8 +157,8 @@ export const PropsThemesTab: React.FC<{ tabs: React.ReactNode }> = ({ tabs }) =>
 
       <PromptDialog
         open={renaming !== null}
-        title="Rename prop"
-        label="Name"
+        title={tr('Rename prop')}
+        label={tr('Name')}
         defaultValue={renaming?.name ?? ''}
         onSubmit={(name) => {
           if (renaming && name.trim()) rename(renaming, name.trim())
@@ -166,8 +167,8 @@ export const PropsThemesTab: React.FC<{ tabs: React.ReactNode }> = ({ tabs }) =>
       />
       <ConfirmDialog
         open={deleting !== null}
-        title={`Delete “${deleting?.name ?? ''}”?`}
-        confirmLabel="Delete"
+        title={tr('Delete “{name}”?', { name: deleting?.name ?? '' })}
+        confirmLabel={tr('Delete')}
         danger
         onConfirm={() => {
           if (deleting) remove(deleting)
@@ -195,14 +196,14 @@ export const MessageThemesTab: React.FC<{ tabs: React.ReactNode }> = ({ tabs }) 
       const saved = await saveMessageTheme(blankMessageTheme())
       openOverlayEditor('messageTheme', saved.id)
     } catch (err) {
-      push('error', `Could not make a message theme. ${errorText(err)}`)
+      push('error', tr('Could not make a message theme. {reason}', { reason: errorText(err) }))
     }
   }
 
   const duplicate = (t: MessageTheme): void => {
     void saveMessageTheme(copyMessageTheme(t, themes)).then(
-      () => push('success', `Duplicated “${t.name}”.`),
-      (err: unknown) => push('error', `Could not duplicate. ${errorText(err)}`)
+      () => push('success', tr('Duplicated “{name}”.', { name: t.name })),
+      (err: unknown) => push('error', tr('Could not duplicate. {reason}', { reason: errorText(err) }))
     )
   }
 
@@ -210,22 +211,22 @@ export const MessageThemesTab: React.FC<{ tabs: React.ReactNode }> = ({ tabs }) 
   const rename = (t: MessageTheme, name: string): void => {
     const latest = themes.find((x) => x.id === t.id) ?? t
     void saveMessageTheme({ ...latest, name }).catch((err: unknown) =>
-      push('error', `Could not rename “${t.name}”. ${errorText(err)}`)
+      push('error', tr('Could not rename “{name}”. {reason}', { name: t.name, reason: errorText(err) }))
     )
   }
 
   const remove = (t: MessageTheme): void => {
     void deleteMessageTheme(t.id).catch((err: unknown) =>
-      push('error', `Could not delete “${t.name}”. ${errorText(err)}`)
+      push('error', tr('Could not delete “{name}”. {reason}', { name: t.name, reason: errorText(err) }))
     )
   }
 
   const menuFor = (t: MessageTheme): MenuItemSpec[] => [
-    { label: 'Edit', onSelect: () => openOverlayEditor('messageTheme', t.id) },
-    { label: 'Duplicate', onSelect: () => duplicate(t) },
-    { label: 'Rename', onSelect: () => setRenaming(t) },
+    { label: tr('Edit'), onSelect: () => openOverlayEditor('messageTheme', t.id) },
+    { label: tr('Duplicate'), onSelect: () => duplicate(t) },
+    { label: tr('Rename'), onSelect: () => setRenaming(t) },
     { sep: true },
-    { label: 'Delete', danger: true, onSelect: () => setDeleting(t) }
+    { label: tr('Delete'), danger: true, onSelect: () => setDeleting(t) }
   ]
 
   const usedBy = deleting ? messages.filter((m) => m.themeId === deleting.id).length : 0
@@ -236,19 +237,19 @@ export const MessageThemesTab: React.FC<{ tabs: React.ReactNode }> = ({ tabs }) 
         id="themes"
         actions={
           <Button variant="primary" onClick={() => void create()}>
-            + New message theme
+            {tr('+ New message theme')}
           </Button>
         }
       />
       {tabs}
       <Stack>
-        <Card title="Message themes">
+        <Card title={tr('Message themes')}>
           {themes.length === 0 ? (
             <div style={{ padding: '16px 20px' }}>
               <Empty dashed>
-                No message themes yet
+                {tr('No message themes yet')}
                 <Button variant="primary" size="sm" onClick={() => void create()}>
-                  + New message theme
+                  {tr('+ New message theme')}
                 </Button>
               </Empty>
             </div>
@@ -260,7 +261,7 @@ export const MessageThemesTab: React.FC<{ tabs: React.ReactNode }> = ({ tabs }) 
                   id={t.id}
                   name={t.name}
                   slide={t.slide}
-                  message={{ layerId: messageTextLayerId(t.slide, t.textLayerId), text: 'Message text' }}
+                  message={{ layerId: messageTextLayerId(t.slide, t.textLayerId), text: tr('Message text') }}
                   onEdit={() => openOverlayEditor('messageTheme', t.id)}
                   onDuplicate={() => duplicate(t)}
                   menu={(e) => openAt(e, menuFor(t))}
@@ -268,7 +269,7 @@ export const MessageThemesTab: React.FC<{ tabs: React.ReactNode }> = ({ tabs }) 
               ))}
               <button type="button" className={c.themeNew} onClick={() => void create()}>
                 <span className={c.themeNewPlus}>+</span>
-                New message theme
+                {tr('New message theme')}
               </button>
             </div>
           )}
@@ -277,8 +278,8 @@ export const MessageThemesTab: React.FC<{ tabs: React.ReactNode }> = ({ tabs }) 
 
       <PromptDialog
         open={renaming !== null}
-        title="Rename message theme"
-        label="Name"
+        title={tr('Rename message theme')}
+        label={tr('Name')}
         defaultValue={renaming?.name ?? ''}
         onSubmit={(name) => {
           if (renaming && name.trim()) rename(renaming, name.trim())
@@ -287,9 +288,9 @@ export const MessageThemesTab: React.FC<{ tabs: React.ReactNode }> = ({ tabs }) 
       />
       <ConfirmDialog
         open={deleting !== null}
-        title={`Delete “${deleting?.name ?? ''}”?`}
-        message={usedBy > 0 ? `Used by ${usedBy} message${usedBy === 1 ? '' : 's'}` : undefined}
-        confirmLabel="Delete"
+        title={tr('Delete “{name}”?', { name: deleting?.name ?? '' })}
+        message={usedBy > 0 ? trn(usedBy, 'Used by {n} message', 'Used by {n} messages') : undefined}
+        confirmLabel={tr('Delete')}
         danger
         onConfirm={() => {
           if (deleting) remove(deleting)

@@ -2,6 +2,7 @@
  * The cameras and sound inputs plugged in, by the name the system gives them,
  * for the pages that choose one (Settings → Live, Settings → Inputs).
  */
+import { tr } from '@shared/i18n'
 import { useCallback, useEffect, useState } from 'react'
 import { listDevices, type DeviceChoice } from '@/stream/devices'
 
@@ -41,7 +42,7 @@ export function useDevices(): { cameras: DeviceChoice[]; sound: DeviceChoice[]; 
 export const deviceOptions = (list: DeviceChoice[], current: string, none: string): Array<{ value: string; label: string }> => [
   { value: '', label: none },
   ...list.map((d) => ({ value: d.label, label: d.label })),
-  ...(current && !list.some((d) => d.label === current) ? [{ value: current, label: `${current} (not connected)` }] : [])
+  ...(current && !list.some((d) => d.label === current) ? [{ value: current, label: tr('{device} (not connected)', { device: current }) }] : [])
 ]
 
 /** A device as an input keeps it (Settings → Inputs): its name, and which of the devices with that name. */
@@ -72,7 +73,7 @@ export const inputDeviceOptions = (list: DeviceChoice[], current: InputDevice): 
   const value = inputDeviceValue(current)
   if (current.device && !options.some((o) => o.value === value)) {
     const index = current.deviceIndex ?? 0
-    options.push({ value, label: `${named(current.device, index)} (not connected)`, device: current.device, deviceIndex: index })
+    options.push({ value, label: tr('{device} (not connected)', { device: named(current.device, index) }), device: current.device, deviceIndex: index })
   }
   return options
 }

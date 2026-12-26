@@ -13,15 +13,25 @@
  *   1. It sits immediately in front of something shaped like a chapter and
  *      verse. Ordinary speech is full of near-misses; ordinary speech directly
  *      in front of "3 16" is not.
- *   2. Its consonant skeleton is within a fifth of a book's. Measured against
- *      eighteen ordinary phrases that a sermon contains — "let us", "welcome",
- *      "chapter", "thank you" — none come within that, while "Kronikus" lands
- *      on Chronicles at 0.17.
+ *   2. Its consonant skeleton is within a fifth of a book's, or one edit from
+ *      one book alone, and with its vowels it still sounds like that book.
+ *      The skeleton by itself takes 5,595 of the 23,866 commonest English
+ *      words for a book ("about" is Obadiah's, "costs" Exodus's, "turn"
+ *      Deuteronomy's); with the vowels 163 are left. The everyday ones among
+ *      those are listed (see EVERYDAY).
  *
  * A name the parser already knows is never touched.
  */
 import type { BibleBook } from '../../../shared/types'
 import { BOOKS, findBook, verseCount } from '../bible/books'
+import { namedLanguage } from '../bible/names'
+import { heardLanguage } from '../bible/spoken'
+
+/**
+ * English names are only misheard in English: in a Spanish service "a las
+ * 7:00" was Amos 7, and "um 2:30 Uhr" in a German one 1 Chronicles 2:30.
+ */
+const inEnglish = (): boolean => namedLanguage(heardLanguage()) === null
 
 /**
  * What survives a bad microphone: the consonants, in order, with the ones that
@@ -63,22 +73,67 @@ const distance = (a: string, b: string): number => {
   return prev[cols - 1]
 }
 
+/** A word as it is said, vowels and all, one letter to a sound: "Philippians" and "Filipinos" both begin "filipi". */
+const saidAs = (raw: string): string =>
+  raw
+    .toLowerCase()
+    .replace(/[^a-z]/g, '')
+    .replace(/ph/g, 'f')
+    .replace(/t?ch/g, 'k')
+    .replace(/sh/g, 's')
+    .replace(/th/g, 't')
+    .replace(/wr/g, 'r')
+    .replace(/c(?=[eiy])/g, 's')
+    .replace(/[cq]/g, 'k')
+    .replace(/x/g, 'ks')
+    .replace(/z/g, 's')
+    .replace(/y/g, 'i')
+    .replace(/(.)\1+/g, '$1')
+    .replace(/([aeiou])h$/, '$1')
+
+/** Sounds a microphone, or an accent, takes for each other at the start of a name. */
+const ALIKE = ['aeiou', 'dt', 'bp', 'gk', 'fv']
+/** How much of a name may be heard differently: three letters in ten. "Kronikus" is 0.22 from Chronicles, "costs" 0.67 from Exodus. */
+const SAID_APART = 0.3
+const soundsLike = (a: string, b: string): boolean =>
+  (a[0] === b[0] || ALIKE.some((group) => group.includes(a[0]!) && group.includes(b[0]!))) &&
+  distance(a, b) / Math.max(a.length, b.length) <= SAID_APART
+
+/** Others the recogniser wrote for a book in recorded services, their letters further off. */
+const HEARD_AS: Record<string, string> = { isaac: 'Isaiah', zacchaeus: 'Zechariah', lamente: 'Lamentations' }
+
+/**
+ * Everyday words that sound like a book: "on March 15", "either 3 or 4",
+ * "wings 40 feet long". Never a book, whatever stands after them.
+ */
+const EVERYDAY = new Set(
+  (
+    'amok amor ants arts better cummings cuttings eastern eater either enter este esteem ether exceeds exeter genes hagar jammed jameson jong judged killings kinds lux malacca malaria ' +
+    'marche marco marsh mart marx mask match mater mates mix numbered potter regulation remains retaliation scary scenario stephanie'
+  ).split(' ')
+)
+/**
+ * And those a book is misheard as: one only where "chapter" is said between
+ * them and the number, so "number 6", "King 5" and "Easter 2025" stay words.
+ */
+const WITH_CHAPTER = new Set('amiss christians corrections easter jobs judge king malawi march marks mars matter number relation resolution'.split(' '))
+
 /**
  * The base names only: the numbered books are matched without their number,
  * which is carried through the rewrite separately. "2 Kronikus" has to come
  * back as "2 Chronicles", not "Chronicles".
  */
-let table: Array<{ name: string; key: string }> | null = null
-const bookTable = (): Array<{ name: string; key: string }> => {
+let table: Array<{ name: string; key: string; said: string }> | null = null
+const bookTable = (): Array<{ name: string; key: string; said: string }> => {
   if (table) return table
   const seen = new Set<string>()
   table = []
   for (const book of BOOKS) {
     const bare = book.name.replace(/^\s*(?:[123]|I{1,3})\s+/i, '').trim()
     const key = heardKey(bare)
-    if (!key || seen.has(key)) continue
-    seen.add(key)
-    table.push({ name: bare, key })
+    if (!key || seen.has(bare)) continue
+    seen.add(bare)
+    table.push({ name: bare, key, said: saidAs(bare) })
   }
   return table
 }
@@ -87,6 +142,12 @@ const bookTable = (): Array<{ name: string; key: string }> => {
 const nearestBook = (phrase: string, limit = 0.2, cued = false): string | null => {
   const key = heardKey(phrase)
   if (key.length < 3) return null
+  const known = HEARD_AS[phrase.toLowerCase()]
+  if (known) return cued ? known : null
+  const said = saidAs(phrase)
+  const near = bookTable()
+    .filter((entry) => soundsLike(said, entry.said))
+    .sort((a, b) => distance(said, a.said) - distance(said, b.said))
   let bestName: string | null = null
   let bestScore = Infinity
   let bestEdits = Infinity
@@ -99,7 +160,7 @@ const nearestBook = (phrase: string, limit = 0.2, cued = false): string | null =
    * repair.
    */
   const equallyNear = new Set<string>()
-  for (const entry of bookTable()) {
+  for (const entry of near) {
     /*
      * A book of two consonants is matched by what it starts with, not by how
      * far away it is.
@@ -251,7 +312,7 @@ const CANDIDATE = new RegExp(
  * compare and skip the extra parse.
  */
 export const repairHeardBooks = (text: string): string =>
-  text.replace(CANDIDATE, (
+  !inEnglish() ? text : text.replace(CANDIDATE, (
     whole,
     ordinal: string | undefined,
     words: string,
@@ -373,15 +434,22 @@ export const repairHeardBooks = (text: string): string =>
      * verse 20" went up as Luke 15:20, the pair one edit from Luke, while the
      * preacher was reading Isaiah 59:20.
      */
-    const pair = at > 0 && !PAIR_ENDS.has(lastWord.toLowerCase()) ? `${parts[at - 1]} ${lastWord}` : ''
+    const chapterSaid = /chapter/i.test(tail) || parts.slice(at + 1).some((w) => /^chapters?$/i.test(w))
+    // Two everyday words can sound like a book too: "a loss 3:4", "gas stations 10:30".
+    const oneName = chapterSaid || (lastWord.length > 5 && !/s$/i.test(lastWord))
+    const pair = at > 0 && oneName && !PAIR_ENDS.has(lastWord.toLowerCase()) ? `${parts[at - 1]} ${lastWord}` : ''
     /*
      * A psalm is never numbered, so an ordinal in front of the word means it
      * is not one: "1 Sam 24 verse 3" is the alias the parser already reads as
      * 1 Samuel, and rewriting that takes the reading off the man.
      */
     const psalm = !ordinal && PSALM_HEARD.has(lastWord.toLowerCase()) && citesPsalm(tail, after)
-    const oneWord = psalm ? 'Psalms' : nearestBook(lastWord, 0.2, cued)
-    const bothWords = oneWord || !pair ? null : nearestBook(pair, 0.2, cued)
+    const heard = lastWord.toLowerCase()
+    // "1 King 2:19" as well: only Kings is numbered.
+    const numberedKings = heard === 'king' && /^(?:[12]|1st|2nd|first|second)\s*$/i.test(ordinal ?? '')
+    const word = EVERYDAY.has(heard) || (WITH_CHAPTER.has(heard) && !chapterSaid && !numberedKings)
+    const oneWord = psalm ? 'Psalms' : word ? null : nearestBook(lastWord, 0.2, cued)
+    const bothWords = oneWord || word || !pair ? null : nearestBook(pair, 0.2, cued)
     const chosen = oneWord ?? bothWords
     if (!chosen) return whole
 
@@ -407,7 +475,7 @@ export const repairHeardBooks = (text: string): string =>
  */
 export const booksHeardAs = (word: string): BibleBook[] => {
   const key = heardKey(word)
-  if (key.length < 3 || findBook(word) || CUE_WORD.test(word)) return []
+  if (!inEnglish() || key.length < 3 || findBook(word) || CUE_WORD.test(word)) return []
   // "Corinthians" is a book read correctly, its number in the words before.
   const plain = word.toLowerCase()
   if (BOOKS.some((b) => b.name.replace(/^\s*(?:[123]|I{1,3})\s+/i, '').trim().toLowerCase() === plain)) return []

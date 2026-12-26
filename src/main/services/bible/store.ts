@@ -15,18 +15,23 @@
  * in memory, and marked `licensed` in the manifest so nothing that exports,
  * shares, syncs or serves text can treat it like an open file.
  */
+import { tr, trn, appLocale } from '../../../shared/i18n'
+import { baseLanguage, sermonLanguage } from '../../../shared/languages'
 import { readFileSync } from 'node:fs'
 import { readFile, readdir, rename, rm, stat, writeFile } from 'node:fs/promises'
 import { basename, dirname, extname, join } from 'node:path'
 import { app, dialog, shell } from 'electron'
 import { renameWhenFree } from '../../rename'
-import { BOOKS, bookByIndex, findBook, verseCount } from './books'
-import { sniffFormat } from './import'
+import { BOOKS, KJV_BOOKS, bookByIndex, findBook } from './books'
+import { asPrinted, type FreeFile } from './free-files'
+import { rowsFromBibleXml, rowsFromOsis, rowsFromUsfm, sniffFormat } from './import'
+import { languageOfBooks, languageOfText, localName } from './names'
 import {
   KJV_ID,
   KJV_NAME,
   buildDocument,
   ensureKjv,
+  fetchAs,
   fetchJson,
   rowsFromUnknown,
   type StoredTranslation,
@@ -38,6 +43,7 @@ import {
   documentFromAsbible,
   documentFromUsfm,
   filesFromZip,
+  filesInZip,
   idForFile,
   parseTranslationText,
   readTranslationText
@@ -54,7 +60,7 @@ import {
   type StoreDeps,
   type StoreEntry
 } from './licensed'
-import { SEALED_EXT, SEAL_UNAVAILABLE, canSeal, seal, unseal } from './sealed'
+import { SEALED_EXT, sealUnavailable, canSeal, seal, unseal } from './sealed'
 import { DocumentError, readJsonFile, writeJsonAtomic } from '../formats'
 import { log } from '../../log'
 import type { ServiceContext } from '../../context'
@@ -111,7 +117,7 @@ export const normaliseId = (raw: string): string =>
 
 /* -------------------------------------------------------- built-in catalog */
 
-interface CatalogEntry {
+interface CatalogEntry extends FreeFile {
   id: string
   name: string
   language: string
@@ -120,69 +126,225 @@ interface CatalogEntry {
   url?: string
 }
 
+/** Pinned, so the text a church installs is the text that was checked. */
+const SCROLLMAPPER =
+  'https://raw.githubusercontent.com/scrollmapper/bible_databases/59b18c5af5845728c275d5b7178ad0d024172b1f/formats/json'
+const GETBIBLE = 'https://api.getbible.net/v2'
+/** Pinned as well. Where both have a translation, this is the one with every chapter, or the printed verse numbers. */
+const OPEN_BIBLES = 'https://raw.githubusercontent.com/seven1m/open-bibles/3c3298f0e12b14f279c3080851e07745d8403d0a'
+const EBIBLE = 'https://ebible.org/Scriptures'
+
 /**
- * Public-domain translations AutoSermon can install without an account. The
- * JSON layouts differ between sources; `rowsFromUnknown` absorbs that.
+ * Free translations AutoSermon can install without an account. The layouts
+ * differ between sources; `rowsFromDownload` absorbs that. The first in a
+ * language is the one a church preaching in it is given.
  */
-const BUILT_IN_CATALOG: readonly CatalogEntry[] = [
+export const BUILT_IN_CATALOG: readonly CatalogEntry[] = [
   { id: KJV_ID, name: KJV_NAME, language: 'en', copyright: 'Public domain.' },
   {
     id: 'ASV',
     name: 'American Standard Version (1901)',
     language: 'en',
     copyright: 'Public domain.',
-    url: 'https://raw.githubusercontent.com/scrollmapper/bible_databases/master/formats/json/ASV.json'
+    url: `${SCROLLMAPPER}/ASV.json`
   },
   {
     id: 'AKJV',
     name: 'American King James Version',
     language: 'en',
     copyright: 'Public domain.',
-    url: 'https://raw.githubusercontent.com/scrollmapper/bible_databases/master/formats/json/AKJV.json'
+    url: `${SCROLLMAPPER}/AKJV.json`
   },
   {
     id: 'YLT',
     name: "Young's Literal Translation (1898)",
     language: 'en',
     copyright: 'Public domain.',
-    url: 'https://raw.githubusercontent.com/scrollmapper/bible_databases/master/formats/json/YLT.json'
+    url: `${SCROLLMAPPER}/YLT.json`
   },
   {
     id: 'DBY',
     name: 'Darby Translation (1890)',
     language: 'en',
     copyright: 'Public domain.',
-    url: 'https://raw.githubusercontent.com/scrollmapper/bible_databases/master/formats/json/Darby.json'
+    url: `${EBIBLE}/engDBY_usfm.zip`
   },
   {
     id: 'WBS',
     name: "Webster's Bible (1833)",
     language: 'en',
     copyright: 'Public domain.',
-    url: 'https://raw.githubusercontent.com/scrollmapper/bible_databases/master/formats/json/Webster.json'
+    url: `${SCROLLMAPPER}/Webster.json`
   },
   {
     id: 'BBE',
     name: 'Bible in Basic English',
     language: 'en',
     copyright: 'Public domain.',
-    url: 'https://raw.githubusercontent.com/scrollmapper/bible_databases/master/formats/json/BBE.json'
+    url: `${SCROLLMAPPER}/BBE.json`
   },
   {
     id: 'GNV',
     name: 'Geneva Bible (1599)',
     language: 'en',
     copyright: 'Public domain.',
-    url: 'https://raw.githubusercontent.com/scrollmapper/bible_databases/master/formats/json/Geneva1599.json'
+    url: `${SCROLLMAPPER}/Geneva1599.json`
   },
   {
     id: 'JPS',
     name: 'Jewish Publication Society (1917)',
     language: 'he-en',
     copyright: 'Public domain.',
-    url: 'https://raw.githubusercontent.com/scrollmapper/bible_databases/master/formats/json/JPS.json'
+    url: `${EBIBLE}/engjps_usfm.zip`
+  },
+  {
+    id: 'RV1909',
+    name: 'Reina-Valera (1909)',
+    language: 'es',
+    copyright: 'Public domain.',
+    url: `${SCROLLMAPPER}/SpaRV.json`
+  },
+  {
+    id: 'RV1865',
+    name: 'Reina-Valera (1865)',
+    language: 'es',
+    copyright: 'Public domain.',
+    url: `${SCROLLMAPPER}/SpaRV1865.json`
+  },
+  {
+    id: 'BLIVRE',
+    name: 'Bíblia Livre',
+    language: 'pt',
+    copyright: '© Diego Santos, Mario Sérgio, Marco Teles. CC BY 3.0 BR.',
+    url: `${EBIBLE}/porbr2018_usfm.zip`,
+    numbered: true
+  },
+  {
+    id: 'LSG',
+    name: 'Louis Segond (1910)',
+    language: 'fr',
+    copyright: 'Public domain.',
+    url: `${GETBIBLE}/ls1910.json`
+  },
+  {
+    id: 'LUT1912',
+    name: 'Luther (1912)',
+    language: 'de',
+    copyright: 'Public domain.',
+    url: `${OPEN_BIBLES}/deu-luther1912.osis.xml`
+  },
+  {
+    id: 'ELB1905',
+    name: 'Elberfelder (1905)',
+    language: 'de',
+    copyright: 'Public domain.',
+    url: `${SCROLLMAPPER}/GerElb1905.json`
+  },
+  {
+    id: 'RIV1927',
+    name: 'Riveduta (1927)',
+    language: 'it',
+    copyright: 'Public domain.',
+    url: `${GETBIBLE}/riveduta.json`
+  },
+  {
+    id: 'SVV',
+    name: 'Statenvertaling',
+    language: 'nl',
+    copyright: 'Public domain.',
+    url: `${OPEN_BIBLES}/dut-statenvertaling.zefania.xml`,
+    numbered: true
+  },
+  {
+    id: 'UBG',
+    name: 'Uwspółcześniona Biblia Gdańska (2018)',
+    language: 'pl',
+    copyright: '© 2018 Fundacja Wrota Nadziei. CC BY-ND 4.0.',
+    url: `${EBIBLE}/polubg_usfm.zip`
+  },
+  {
+    id: 'VDC1924',
+    name: 'Cornilescu (1924)',
+    language: 'ro',
+    copyright: 'Public domain.',
+    url: `${GETBIBLE}/cornilescu.json`
+  },
+  {
+    id: 'SYNOD',
+    name: 'Синодальный перевод (1876)',
+    language: 'ru',
+    copyright: 'Public domain.',
+    url: `${GETBIBLE}/synodal.json`
+  },
+  {
+    id: 'KRV',
+    name: '개역한글',
+    language: 'ko',
+    copyright: 'Public domain.',
+    url: `${SCROLLMAPPER}/KorRV.json`,
+    joined: ['19:72:20', '23:30:2', '23:48:2', '24:21:2', '26:24:5', '44:15:26', '45:9:2']
+  },
+  {
+    id: 'CUVS',
+    name: '和合本（简体）',
+    language: 'zh-Hans',
+    copyright: 'Public domain.',
+    url: `${GETBIBLE}/cus.json`
+  },
+  {
+    id: 'CUVT',
+    name: '和合本（繁體）',
+    language: 'zh-Hant',
+    copyright: 'Public domain.',
+    url: `${GETBIBLE}/cut.json`
+  },
+  {
+    id: 'KOUGO',
+    name: '口語訳聖書 (1955)',
+    language: 'ja',
+    copyright: 'Public domain.',
+    url: `${OPEN_BIBLES}/jpn-kougo.osis.xml`
+  },
+  {
+    id: 'BUNGO',
+    name: '文語訳聖書',
+    language: 'ja',
+    copyright: 'Public domain.',
+    url: `${OPEN_BIBLES}/jpn-bungo.osis.xml`
+  },
+  {
+    id: 'VI1934',
+    name: 'Kinh Thánh (1934)',
+    language: 'vi',
+    copyright: 'Public domain.',
+    url: `${SCROLLMAPPER}/Viet.json`,
+    numbered: true
+  },
+  {
+    id: 'ADB1905',
+    name: 'Ang Dating Biblia (1905)',
+    language: 'tl',
+    copyright: 'Public domain.',
+    url: `${SCROLLMAPPER}/TagAngBiblia.json`
+  },
+  {
+    id: 'NEN',
+    name: 'Neno: Bibilia Takatifu (2015)',
+    language: 'sw',
+    copyright: '© 1984, 1989, 2009, 2015 Biblica, Inc. CC BY-SA 4.0.',
+    url: `${EBIBLE}/swhonen_usfm.zip`
   }
 ]
+
+/** The verses of a free translation's file: JSON, XML, or a zip of USFM. */
+export const rowsFromDownload = async (entry: CatalogEntry, res: Response): Promise<VerseRow[]> => {
+  if (entry.url?.endsWith('.zip')) {
+    return asPrinted(filesInZip(new Uint8Array(await res.arrayBuffer())).flatMap(({ text }) => rowsFromUsfm(text).rows), entry)
+  }
+  const text = await res.text()
+  if (!text.trimStart().startsWith('<')) return asPrinted(rowsFromUnknown(JSON.parse(text) as unknown), entry)
+  return asPrinted(sniffFormat(text, 'xml') === 'osis' ? rowsFromOsis(text).rows : rowsFromBibleXml(text, 'zefania').rows, entry)
+}
 
 /* ------------------------------------------------------------- documents */
 
@@ -253,7 +415,7 @@ const indexChapters = (rows: VerseRow[]): Map<number, { start: number; end: numb
 
 const coerceBooks = (raw: unknown, rows: VerseRow[]): BibleBook[] => {
   const present = new Set(rows.map((row) => row.b))
-  const fromCanon = BOOKS.filter((book) => present.has(book.index)).map((book) => ({
+  const fromCanon = KJV_BOOKS.filter((book) => present.has(book.index)).map((book) => ({
     ...book,
     verseCounts: [...book.verseCounts]
   }))
@@ -262,15 +424,27 @@ const coerceBooks = (raw: unknown, rows: VerseRow[]): BibleBook[] => {
   for (const entry of raw) {
     if (!isRec(entry)) continue
     const index = num(entry.index)
-    const canon = bookByIndex(index)
+    const canon = KJV_BOOKS[index - 1]
     if (!canon) continue
     out.push({ ...canon, verseCounts: [...canon.verseCounts] })
   }
   return out.length > 0 ? out : fromCanon
 }
 
+/** Enough verses to tell a language by, from across the book. */
+const sampleOf = (rows: readonly VerseRow[]): string => {
+  const step = Math.max(1, Math.floor(rows.length / 60))
+  return rows.filter((_, i) => i % step === 0).slice(0, 60).map((row) => row.t).join(' ')
+}
+
+/**
+ * The language a translation is in. A file that gave none was filed as
+ * English, so there its own words say what it is.
+ */
+const languageIn = (stated: string, sample: string): string => (!stated || /^en\b/i.test(stated) ? (languageOfText(sample) ?? stated) : stated)
+
 /** Build the resident form of a document from whatever the file contained. */
-const hydrate = (raw: unknown, id: string, bytes: number, token: number): LoadedBible | null => {
+export const hydrate = (raw: unknown, id: string, bytes: number, token: number): LoadedBible | null => {
   if (!isRec(raw)) return null
   let rows = cleanRows(raw.verses)
   if (rows.length === 0) {
@@ -287,13 +461,35 @@ const hydrate = (raw: unknown, id: string, bytes: number, token: number): Loaded
   }
   if (!sorted) rows.sort((a, b) => rowOrder(a) - rowOrder(b))
 
-  const books = coerceBooks(raw.books, rows)
+  const translation = coerceTranslation(raw.translation, id)
+  const sample = sampleOf(rows)
+  // Its books are named in its own language.
+  translation.language = languageIn(translation.language, sample)
+  const named = languageOfBooks(translation.language, sample)
+  const last = new Map<number, number>()
+  for (const row of rows) {
+    const key = chapterKey(row.b, row.c)
+    const v = row.to ?? row.v
+    if (v > (last.get(key) ?? 0)) last.set(key, v)
+  }
+  const english = !translation.language || baseLanguage(translation.language) === 'en'
+  const books = coerceBooks(raw.books, rows).map((book) => {
+    const lengths: number[] = []
+    while (last.has(chapterKey(book.index, lengths.length + 1))) lengths.push(last.get(chapterKey(book.index, lengths.length + 1))!)
+    // Another language's Bible may divide a book its own way (`setNumbering`). One short by more than a chapter is not all there.
+    if (!english && lengths.length >= Math.max(1, book.chapters - 1)) {
+      book.chapters = lengths.length
+      book.verseCounts = lengths
+    } else book.verseCounts = book.verseCounts.map((n, i) => Math.max(n, lengths[i] ?? last.get(chapterKey(book.index, i + 1)) ?? 0))
+    const own = localName(named, book.index)
+    return own ? { ...book, localName: own } : book
+  })
   const byIndex = new Map<number, BibleBook>()
   for (const book of books) byIndex.set(book.index, book)
 
   return {
     id,
-    translation: coerceTranslation(raw.translation, id),
+    translation,
     books,
     byIndex,
     verses: rows,
@@ -314,17 +510,17 @@ export { rowsFromLines } from './import'
 
 export const IMPORT_FILTERS = [
   {
-    name: 'Bible translations',
+    get name() { return tr('Bible translations') },
     extensions: ['asbible', 'json', 'usfm', 'sfm', 'xml', 'xmm', 'osis', 'csv', 'txt', 'tsv', 'vpl', 'zip']
   },
-  { name: 'AutoSermon translation', extensions: ['asbible'] },
+  { get name() { return tr('AutoSermon translation') }, extensions: ['asbible'] },
   { name: 'USFM', extensions: ['usfm', 'sfm'] },
-  { name: 'OSIS, Zefania and OpenSong XML', extensions: ['xml', 'xmm', 'osis'] },
+  { get name() { return tr('OSIS, Zefania and OpenSong XML') }, extensions: ['xml', 'xmm', 'osis'] },
   { name: 'Zip', extensions: ['zip'] },
   { name: 'JSON', extensions: ['json'] },
   { name: 'CSV', extensions: ['csv'] },
-  { name: 'Text', extensions: ['txt', 'tsv', 'vpl'] },
-  { name: 'All files', extensions: ['*'] }
+  { get name() { return tr('Text') }, extensions: ['txt', 'tsv', 'vpl'] },
+  { get name() { return tr('All files') }, extensions: ['*'] }
 ]
 
 /** A translation read from a file, ready to write. */
@@ -353,6 +549,8 @@ export class BibleStore {
    * not a removal.
    */
   private bundledRemoved = false
+  /** Before 1.0.19 an import that did not name its language was listed as English; those are read once more. */
+  private languagesTold = false
 
   constructor(ctx: ServiceContext) {
     this.ctx = ctx
@@ -397,6 +595,7 @@ export class BibleStore {
     const res = await readJsonFile(join(this.dir, MANIFEST_FILE))
     if (!res.ok || !isRec(res.value) || !Array.isArray(res.value.translations)) return
     this.bundledRemoved = res.value.bundledRemoved === true
+    this.languagesTold = res.value.languagesTold === true
     for (const entry of res.value.translations) {
       if (!isRec(entry)) continue
       const id = normaliseId(str(entry.id))
@@ -429,6 +628,7 @@ export class BibleStore {
     try {
       await writeJsonAtomic(join(this.dir, MANIFEST_FILE), {
         translations: [...this.manifest.values()],
+        languagesTold: true,
         ...(this.bundledRemoved ? { bundledRemoved: true } : {})
       })
     } catch (err) {
@@ -482,7 +682,7 @@ export class BibleStore {
       await this.rescan()
     } catch (err) {
       log.error('bible: could not prepare a KJV', err)
-      this.ctx.toast('error', 'Could not install a Bible translation. Import one in Settings → Bible & AI → Translations.')
+      this.ctx.toast('error', tr('Could not install a Bible translation. Import one in Settings → Bible & AI → Translations.'))
     }
   }
 
@@ -570,7 +770,8 @@ export class BibleStore {
       found.add(id)
 
       const known = this.manifest.get(id)
-      if (known && known.size === info.size && Math.abs(known.mtimeMs - info.mtimeMs) < 1) continue
+      const told = this.languagesTold || known?.source !== 'import' || !/^en\b/i.test(known.language)
+      if (known && told && known.size === info.size && Math.abs(known.mtimeMs - info.mtimeMs) < 1) continue
 
       const doc = await this.readFrom(file, id)
       if (!doc) {
@@ -589,7 +790,8 @@ export class BibleStore {
       changed = true
     }
 
-    if (changed) await this.writeManifest()
+    if (changed || !this.languagesTold) await this.writeManifest()
+    this.languagesTold = true
   }
 
   /**
@@ -715,8 +917,9 @@ export class BibleStore {
   private async writeDoc(id: string, doc: BibleDocument): Promise<ManifestEntry> {
     // An open file never replaces a bought one: the operator removes it first.
     if (this.manifest.get(id)?.licensed) {
-      throw new DocumentError(`${id} is installed as a licensed translation. Remove it first.`)
+      throw new DocumentError(tr('{id} is installed as a licensed translation. Remove it first.', { id }))
     }
+    doc.translation.language = languageIn(doc.translation.language, sampleOf(doc.verses))
     const file = this.filePath(id)
     const tmp = `${file}.tmp`
     const json = JSON.stringify(doc)
@@ -871,6 +1074,11 @@ export class BibleStore {
     return first.done ? wanted : first.value
   }
 
+  /** The free translation in a language, or null when there is none. */
+  freeIn(language: string): string | null {
+    return BUILT_IN_CATALOG.find((entry) => baseLanguage(entry.language) === language)?.id ?? null
+  }
+
   /* ------------------------------------------------------------ catalog */
 
   private catalogEntryFor(id: string): CatalogEntry | undefined {
@@ -928,7 +1136,7 @@ export class BibleStore {
     const url = typeof sourceUrl === 'string' ? sourceUrl.trim() : ''
     if (url) {
       const res = await fetchJson(url, CATALOG_TIMEOUT_MS, 1)
-      if (!res.ok) throw new Error('That translation source could not be read.')
+      if (!res.ok) throw new Error(tr('That translation source could not be read.'))
       /*
        * A licensed translation comes from its publisher, through the store,
        * and from nowhere else: a third-party catalogue offering one under
@@ -940,7 +1148,10 @@ export class BibleStore {
       return parsed.map((entry) => this.catalogRow(entry))
     }
 
-    const free = BUILT_IN_CATALOG.map((entry) => this.catalogRow(entry))
+    // The language of the sermons comes first, then the rest as listed.
+    const language = baseLanguage(sermonLanguage(this.ctx.settings()))
+    const own = (entry: CatalogEntry): number => (baseLanguage(entry.language) === language ? 0 : 1)
+    const free = [...BUILT_IN_CATALOG].sort((a, b) => own(a) - own(b)).map((entry) => this.catalogRow(entry))
     return [...free, ...(await this.licensedRows(answer))]
   }
 
@@ -1026,7 +1237,7 @@ export class BibleStore {
      * and a translation on sale was refused as not sold. Asked first instead.
      */
     if (id && !this.isStoreId(id)) await this.askStore().catch(() => null)
-    if (!id || !this.isStoreId(id)) return { ok: false, error: 'That translation is not available in the store.' }
+    if (!id || !this.isStoreId(id)) return { ok: false, error: tr('That translation is not available in the store.') }
     const deps = this.storeDeps()
     if (!deps || !this.ctx.services.account?.state().signedIn) return { ok: false, signIn: true }
     try {
@@ -1048,28 +1259,28 @@ export class BibleStore {
    * is what the licence requires.
    */
   private async installLicensed(id: string): Promise<BibleTranslation> {
-    if (!canSeal()) throw new Error(SEAL_UNAVAILABLE)
+    if (!canSeal()) throw new Error(sealUnavailable())
     const deps = this.storeDeps()
     if (!deps || !this.ctx.services.account?.state().signedIn) {
-      throw new Error('Sign in to install licensed translations.')
+      throw new Error(tr('Sign in to install licensed translations.'))
     }
     const answer = await this.askStore()
     const entry = mergeCatalog((answer ?? this.storeAnswer)?.entries ?? null).find((e) => e.id === id)
-    if (!entry) throw new Error(`Unknown translation "${id}".`)
+    if (!entry) throw new Error(tr('Unknown translation "{id}".', { id }))
 
     this.installing = entry.name
     try {
-      this.ctx.toast('info', `Downloading ${entry.name}…`)
+      this.ctx.toast('info', tr('Downloading {name}…', { name: entry.name }))
       const text = await downloadText(deps, id, DOWNLOAD_TIMEOUT_MS)
       let raw: unknown
       try {
         raw = JSON.parse(text) as unknown
       } catch {
-        throw new Error('the download was not a translation')
+        throw new Error(tr('the download was not a translation'))
       }
       let rows = isRec(raw) ? cleanRows(raw.verses) : []
       if (rows.length === 0) rows = rowsFromUnknown(raw)
-      if (rows.length === 0) throw new Error('the download held no verses')
+      if (rows.length === 0) throw new Error(tr('the download held no verses'))
       const header = isRec(raw) && isRec(raw.translation) ? raw.translation : {}
       const doc = buildDocument(id, rows, {
         name: entry.name,
@@ -1081,12 +1292,12 @@ export class BibleStore {
       translation.licensed = true
       if (entry.publisher) translation.publisher = entry.publisher
       const stored = await this.writeSealed(id, doc, entry.publisher)
-      this.ctx.toast('success', `${entry.name} installed — ${doc.verses.length.toLocaleString()} verses.`)
+      this.ctx.toast('success', trn(doc.verses.length, '{name} installed — {n} verses.', '{name} installed — {n} verses.', { name: entry.name, n: doc.verses.length.toLocaleString(appLocale()) }))
       return this.toTranslation(stored)
     } catch (err) {
       const message = (err instanceof Error ? err.message : String(err)).replace(/\.$/, '')
-      this.ctx.toast('error', `Could not install ${entry.name}: ${message}.`)
-      throw new Error(`Could not install ${entry.name}: ${message}`)
+      this.ctx.toast('error', tr('Could not install {name}: {message}.', { name: entry.name, message }))
+      throw new Error(tr('Could not install {name}: {message}', { name: entry.name, message }))
     } finally {
       this.installing = null
     }
@@ -1096,7 +1307,7 @@ export class BibleStore {
 
   async install(rawId: string): Promise<BibleTranslation> {
     const id = normaliseId(rawId)
-    if (!id) throw new Error('No translation was named.')
+    if (!id) throw new Error(tr('No translation was named.'))
 
     const existing = this.manifest.get(id)
     // A store translation is installed from the store even over an import of
@@ -1105,13 +1316,13 @@ export class BibleStore {
     if (existing && !existing.partial && (!fromStore || existing.licensed)) return this.toTranslation(existing)
 
     if (this.installing) {
-      throw new Error(`${this.installing} is still installing. Try again when it finishes.`)
+      throw new Error(tr('{name} is still installing. Try again when it finishes.', { name: this.installing }))
     }
 
     if (fromStore) return this.installLicensed(id)
 
     const entry = this.catalogEntryFor(id)
-    if (!entry) throw new Error(`Unknown translation "${rawId}".`)
+    if (!entry) throw new Error(tr('Unknown translation "{id}".', { id: rawId }))
 
     this.installing = entry.name
     try {
@@ -1123,26 +1334,26 @@ export class BibleStore {
           const restored = this.manifest.get(id)
           if (restored) {
             // Said here, as a download says it: the window cannot tell the copy from the download and adds none.
-            this.ctx.toast('success', `${entry.name} installed.`)
+            this.ctx.toast('success', tr('{name} installed.', { name: entry.name }))
             return this.toTranslation(restored)
           }
         }
-        this.ctx.toast('info', `Downloading ${entry.name}…`)
+        this.ctx.toast('info', tr('Downloading {name}…', { name: entry.name }))
         await ensureKjv(this.ctx.paths, (level, message) => this.ctx.toast(level, message))
         this.bump(id)
         await this.rescan()
         const installed = this.manifest.get(id)
-        if (!installed) throw new Error(`${entry.name} could not be installed.`)
+        if (!installed) throw new Error(tr('{name} could not be installed.', { name: entry.name }))
         return this.toTranslation(installed)
       }
 
-      this.ctx.toast('info', `Downloading ${entry.name}…`)
-      const res = await fetchJson(entry.url, DOWNLOAD_TIMEOUT_MS, 2)
-      if (!res.ok) throw new Error('the download failed')
+      this.ctx.toast('info', tr('Downloading {name}…', { name: entry.name }))
+      const res = await fetchAs(entry.url, DOWNLOAD_TIMEOUT_MS, 2, (answer) => rowsFromDownload(entry, answer))
+      if (!res.ok) throw new Error(tr('the download failed'))
 
-      const rows = rowsFromUnknown(res.value)
+      const rows = res.value
       if (rows.length < MIN_INSTALL_VERSES) {
-        throw new Error('the file did not contain a readable translation')
+        throw new Error(tr('the file did not contain a readable translation'))
       }
       /*
        * The catalogue's own wording, or none. A third-party entry with no
@@ -1156,15 +1367,38 @@ export class BibleStore {
         copyright: entry.copyright.trim()
       })
       const stored = await this.writeDoc(id, doc)
-      this.ctx.toast('success', `${entry.name} installed — ${doc.verses.length.toLocaleString()} verses.`)
+      this.ctx.toast('success', trn(doc.verses.length, '{name} installed — {n} verses.', '{name} installed — {n} verses.', { name: entry.name, n: doc.verses.length.toLocaleString(appLocale()) }))
       return this.toTranslation(stored)
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err)
-      this.ctx.toast('error', `Could not install ${entry.name}: ${message}.`)
-      throw new Error(`Could not install ${entry.name}: ${message}`)
+      this.ctx.toast('error', tr('Could not install {name}: {message}.', { name: entry.name, message }))
+      throw new Error(tr('Could not install {name}: {message}', { name: entry.name, message }))
     } finally {
       this.installing = null
     }
+  }
+
+  /**
+   * Free translations installed before 1.0.19 have no Revelation: their files
+   * call it "Revelation of John", which was not read. They are downloaded
+   * again, quietly; with no connection the next start tries.
+   */
+  async repairDownloads(): Promise<string[]> {
+    const done: string[] = []
+    for (const entry of BUILT_IN_CATALOG) {
+      const had = this.manifest.get(entry.id)
+      if (entry.language !== 'en' || !entry.url || !had || had.licensed || had.source !== 'download') continue
+      if (had.verses < 30_000 || had.verses > 30_720) continue
+      const res = await fetchAs(entry.url, DOWNLOAD_TIMEOUT_MS, 1, (answer) => rowsFromDownload(entry, answer))
+      if (!res.ok) continue
+      const rows = res.value
+      if (rows.length <= had.verses || !rows.some((row) => row.b === BOOKS.length)) continue
+      // Removed or replaced while it downloaded: left as it is now.
+      if (this.manifest.get(entry.id) !== had) continue
+      await this.writeDoc(entry.id, buildDocument(entry.id, rows, { name: had.name, language: entry.language, source: 'download', copyright: entry.copyright }))
+      done.push(entry.id)
+    }
+    return done
   }
 
   async uninstall(rawId: string): Promise<void> {
@@ -1212,7 +1446,7 @@ export class BibleStore {
         const parsed = await parse()
         if (!parsed) return
         if (parsed.doc.verses.length === 0) {
-          this.ctx.toast('warn', `No verses found in ${label}.`)
+          this.ctx.toast('warn', tr('No verses found in {file}.', { file: label }))
           return
         }
         const replaced = this.manifest.has(parsed.id)
@@ -1220,11 +1454,13 @@ export class BibleStore {
         out.push(this.toTranslation(entry))
         this.ctx.toast(
           'success',
-          `${replaced ? 'Replaced' : 'Imported'} ${entry.name} — ${entry.verses.toLocaleString()} verses.`
+          replaced
+            ? trn(entry.verses, 'Replaced {name} — {n} verses.', 'Replaced {name} — {n} verses.', { name: entry.name, n: entry.verses.toLocaleString(appLocale()) })
+            : trn(entry.verses, 'Imported {name} — {n} verses.', 'Imported {name} — {n} verses.', { name: entry.name, n: entry.verses.toLocaleString(appLocale()) })
         )
       } catch (err) {
         const message = err instanceof Error ? err.message : String(err)
-        this.ctx.toast('error', `Could not import ${label}: ${message}`)
+        this.ctx.toast('error', tr('Could not import {file}: {reason}', { file: label, reason: message }))
       }
     }
 
@@ -1244,11 +1480,11 @@ export class BibleStore {
         read = ext === 'zip' ? await filesFromZip(file) : [{ name: file, text: await readTranslationText(file) }]
       } catch (err) {
         const message = err instanceof Error ? err.message : String(err)
-        this.ctx.toast('error', `Could not import ${basename(file)}: ${message}`)
+        this.ctx.toast('error', tr('Could not import {file}: {reason}', { file: basename(file), reason: message }))
         continue
       }
       if (read.length === 0) {
-        this.ctx.toast('error', `${basename(file)} is not a supported Bible file.`)
+        this.ctx.toast('error', tr('{file} is not a supported Bible file.', { file: basename(file) }))
         continue
       }
       for (const { name, text } of read) {
@@ -1266,7 +1502,7 @@ export class BibleStore {
     }
 
     for (const files of usfm.values()) {
-      const label = files.length === 1 ? basename(files[0].file) : `${files.length} USFM files`
+      const label = files.length === 1 ? basename(files[0].file) : trn(files.length, '{n} USFM file', '{n} USFM files')
       await save(label, async () => documentFromUsfm(files))
     }
     return out
@@ -1283,7 +1519,7 @@ export class BibleStore {
       } else {
         const win = this.ctx.mainWindow()
         const options = {
-          title: 'Import a Bible translation',
+          title: tr('Import a Bible translation'),
           properties: ['openFile', 'multiSelections'] as const,
           filters: IMPORT_FILTERS
         }
@@ -1299,15 +1535,18 @@ export class BibleStore {
 
   /* ------------------------------------------------------------- verses */
 
-  private verseAt(doc: LoadedBible, row: VerseRow): Verse | null {
+  /** `asked` is the verse looked for, which may be one further into a text that holds several. */
+  private verseAt(doc: LoadedBible, row: VerseRow, asked = 0): Verse | null {
     const book = doc.byIndex.get(row.b) ?? bookByIndex(row.b)
     if (!book) return null
+    const verse = Math.max(row.v, Math.min(asked, row.to ?? row.v))
     return {
-      ref: refLabel(book, row.c, row.v),
+      ref: refLabel(book, row.c, verse),
       bookIndex: book.index,
       book: book.name,
+      ...(book.localName ? { localBook: book.localName } : {}),
       chapter: row.c,
-      verse: row.v,
+      verse,
       text: row.t,
       translation: doc.id
     }
@@ -1322,7 +1561,8 @@ export class BibleStore {
   chapter(idOrEmpty: string, bookName: string, chapter: number): Verse[] {
     const doc = this.loadSync(idOrEmpty)
     if (!doc) return []
-    const book = findBook(bookName) ?? bookByIndex(Number.parseInt(bookName, 10))
+    const canon = findBook(bookName) ?? bookByIndex(Number.parseInt(bookName, 10))
+    const book = canon && (doc.byIndex.get(canon.index) ?? canon)
     if (!book) return []
     const wanted = Math.max(1, Math.min(book.chapters, Math.trunc(chapter) || 1))
     const out: Verse[] = []
@@ -1365,7 +1605,7 @@ export class BibleStore {
           ? Math.max(1, Math.trunc(ref.endVerse))
           : Math.max(firstVerse, Math.trunc(ref.endVerse))
         : lastChapter > firstChapter
-          ? verseCount(book.index, lastChapter) || Number.MAX_SAFE_INTEGER
+          ? book.verseCounts[lastChapter - 1] || Number.MAX_SAFE_INTEGER
           : firstVerse
 
     const out: Verse[] = []
@@ -1373,8 +1613,8 @@ export class BibleStore {
       const from = chapter === firstChapter ? firstVerse : 1
       const to = chapter === lastChapter ? lastVerse : Number.MAX_SAFE_INTEGER
       for (const row of this.chapterRows(doc, book.index, chapter)) {
-        if (row.v < from || row.v > to) continue
-        const verse = this.verseAt(doc, row)
+        if ((row.to ?? row.v) < from || row.v > to) continue
+        const verse = this.verseAt(doc, row, from)
         if (verse) out.push(verse)
         if (out.length >= MAX_RANGE_VERSES) break
       }
@@ -1414,7 +1654,7 @@ export class BibleStore {
   booksOf(idOrEmpty: string): BibleBook[] {
     const doc = this.loadSync(idOrEmpty)
     if (doc && doc.books.length > 0) return doc.books
-    return BOOKS.map((book) => ({ ...book, verseCounts: [...book.verseCounts] }))
+    return KJV_BOOKS.map((book) => ({ ...book, verseCounts: [...book.verseCounts] }))
   }
 }
 

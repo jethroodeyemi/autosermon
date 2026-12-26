@@ -34,7 +34,7 @@ import { NO_AI_KEYS, goTo, invoke, launch, storeState, type Harness } from './he
 import { signedInProfile, startCloudGateway, STAND_IN_ANSWER, type CloudGateway } from './cloud-gateway'
 import { CLOUD_TRANSCRIPTION_LIVE } from '../../src/shared/cloud'
 import {
-  CLOUD_INACTIVE,
+  cloudInactive,
   FEATURE_LABELS,
   cloudAiGate,
   PLANS,
@@ -710,7 +710,7 @@ test.describe('main enforces the plan it actually holds', () => {
       // And a Cloud completion is refused because the plan is paused, with
       // the way to fix it, rather than dropping to Free's credits.
       const ai = await cloudCompletionError(seeded.page)
-      expect(ai).toContain(CLOUD_INACTIVE)
+      expect(ai).toContain(cloudInactive())
     } finally {
       await seeded.close()
     }
@@ -887,7 +887,7 @@ test.describe('AutoSermon Cloud AI on the paid plans', () => {
     await expect.poll(async () => (await invoke<AccountState>(cloudApp.page, 'account:state')).active).toBe(false)
     const before = gw.chats.length
     const { error } = await complete()
-    expect(error).toContain(CLOUD_INACTIVE)
+    expect(error).toContain(cloudInactive())
     expect(gw.chats.length).toBe(before)
     await setPlan('pro')
   })

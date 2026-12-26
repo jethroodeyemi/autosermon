@@ -15,6 +15,7 @@
  * Lifted out of the setup flow so Settings → Account offers the same way in;
  * it used to offer only the browser. The styles are setup's.
  */
+import { tr } from '@shared/i18n'
 import React, { useEffect, useId, useState } from 'react'
 import type { FormStep } from '@shared/ipc'
 import { effectivePlan } from '@shared/entitlements'
@@ -55,7 +56,7 @@ export const SignInForm: React.FC = () => {
       if (event.type !== 'account:signInResult') return
       setPending(null)
       setBusy(false)
-      if (!event.ok) setError(event.message ?? 'Sign-in did not complete.')
+      if (!event.ok) setError(event.message ?? tr('Sign-in did not complete.'))
     })
   }, [])
 
@@ -70,7 +71,7 @@ export const SignInForm: React.FC = () => {
     }
     // Clerk wants a password and has not been given one.
     setPane('form')
-    setError('Enter your password to continue.')
+    setError(tr('Enter your password to continue.'))
   }
 
   const run = async (fn: () => Promise<FormStep>): Promise<void> => {
@@ -79,7 +80,7 @@ export const SignInForm: React.FC = () => {
     try {
       apply(await fn())
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Sign-in failed.')
+      setError(err instanceof Error ? err.message : tr('Sign-in failed.'))
     } finally {
       setBusy(false)
     }
@@ -103,7 +104,7 @@ export const SignInForm: React.FC = () => {
       await window.autosermon['app:openExternal'](url)
     } catch (err) {
       setBusy(false)
-      setError(err instanceof Error ? err.message : 'Could not reach AutoSermon; check your connection.')
+      setError(err instanceof Error ? err.message : tr('Could not reach AutoSermon; check your connection.'))
     }
   }
 
@@ -125,7 +126,7 @@ export const SignInForm: React.FC = () => {
         </span>
         <div>
           <div className={s.signedInName}>{account.email}</div>
-          <div className={s.hint}>{plan.name} plan</div>
+          <div className={s.hint}>{tr('{plan} plan', { plan: plan.name })}</div>
         </div>
       </div>
     )
@@ -136,19 +137,19 @@ export const SignInForm: React.FC = () => {
   if (pending) {
     return (
       <div className={s.codeBox} aria-live="polite">
-        <div className={s.codeLabel}>Approve this code in your browser</div>
+        <div className={s.codeLabel}>{tr('Approve this code in your browser')}</div>
         <div className={s.code}>{pending.code}</div>
-        <div className={s.hint}>Waiting for approval…</div>
+        <div className={s.hint}>{tr('Waiting for approval…')}</div>
         <div className={s.authAlt}>
           <button
             type="button"
             className={s.linkBtn}
             onClick={() => void window.autosermon['app:openExternal'](pending.url)}
           >
-            Open browser again
+            {tr('Open browser again')}
           </button>
           <Button size="sm" onClick={() => void cancelBrowser()}>
-            Cancel
+            {tr('Cancel')}
           </Button>
         </div>
       </div>
@@ -173,9 +174,9 @@ export const SignInForm: React.FC = () => {
         }}
       >
         {problem}
-        <p className={s.hint}>{sentTo ? `We emailed a code to ${sentTo}` : 'We emailed you a code'}</p>
+        <p className={s.hint}>{sentTo ? tr('We emailed a code to {email}', { email: sentTo }) : tr('We emailed you a code')}</p>
         <label className={s.field}>
-          Verification code
+          {tr('Verification code')}
           <input
             className={cx(s.input, s.otp)}
             value={code}
@@ -189,7 +190,7 @@ export const SignInForm: React.FC = () => {
         </label>
         <button type="submit" className={s.formCta} disabled={busy || code.length < 6}>
           {busy ? <Spinner /> : null}
-          Continue
+          {tr('Continue')}
         </button>
         <div className={s.authAlt}>
           <button
@@ -198,7 +199,7 @@ export const SignInForm: React.FC = () => {
             disabled={busy}
             onClick={() => void run(() => window.autosermon['account:formSendCode'](factor))}
           >
-            Send another code
+            {tr('Send another code')}
           </button>
           <button
             type="button"
@@ -208,7 +209,7 @@ export const SignInForm: React.FC = () => {
               setError(null)
             }}
           >
-            Use a different email
+            {tr('Use a different email')}
           </button>
         </div>
       </form>
@@ -225,9 +226,9 @@ export const SignInForm: React.FC = () => {
         }}
       >
         {problem}
-        <p className={s.hint}>{sentTo ? `We emailed a reset code to ${sentTo}` : 'We emailed you a reset code'}</p>
+        <p className={s.hint}>{sentTo ? tr('We emailed a reset code to {email}', { email: sentTo }) : tr('We emailed you a reset code')}</p>
         <label className={s.field}>
-          Reset code
+          {tr('Reset code')}
           <input
             className={cx(s.input, s.otp)}
             value={code}
@@ -240,7 +241,7 @@ export const SignInForm: React.FC = () => {
           />
         </label>
         <label className={s.field}>
-          New password
+          {tr('New password')}
           <input
             type="password"
             className={cx(s.input, s.password)}
@@ -252,7 +253,7 @@ export const SignInForm: React.FC = () => {
         </label>
         <button type="submit" className={s.formCta} disabled={busy || code.length < 6 || !password}>
           {busy ? <Spinner /> : null}
-          Set password and sign in
+          {tr('Set password and sign in')}
         </button>
         <div className={s.authAlt}>
           <button
@@ -265,7 +266,7 @@ export const SignInForm: React.FC = () => {
               setError(null)
             }}
           >
-            Back to sign in
+            {tr('Back to sign in')}
           </button>
         </div>
       </form>
@@ -279,8 +280,8 @@ export const SignInForm: React.FC = () => {
       <div className={s.authTabs} role="tablist">
         {(
           [
-            ['signin', 'Sign in'],
-            ['signup', 'Create account']
+            ['signin', tr('Sign in')],
+            ['signup', tr('Create account')]
           ] as Array<[AuthTab, string]>
         ).map(([id, label]) => (
           <button
@@ -325,12 +326,12 @@ export const SignInForm: React.FC = () => {
             d="M12 5.9c1.5 0 2.8.5 3.8 1.5l2.9-2.9C17 2.9 14.7 2 12 2 8.1 2 4.8 4.1 3.1 7.5l3.3 2.6C7.2 7.8 9.4 5.9 12 5.9z"
           />
         </svg>
-        Continue with Google
+        {tr('Continue with Google')}
       </button>
 
       <div className={s.or}>
         <span />
-        or
+        {tr('or')}
         <span />
       </div>
 
@@ -339,7 +340,7 @@ export const SignInForm: React.FC = () => {
           {problem}
           <button type="button" className={s.formCta} disabled={busy} onClick={() => void openBrowser('signup')}>
             {busy ? <Spinner /> : null}
-            Create account
+            {tr('Create account')}
           </button>
         </>
       ) : available === false ? (
@@ -347,7 +348,7 @@ export const SignInForm: React.FC = () => {
           {problem}
           <button type="button" className={s.formCta} disabled={busy} onClick={() => void openBrowser('signin')}>
             {busy ? <Spinner /> : null}
-            Sign in with browser
+            {tr('Sign in with browser')}
           </button>
         </>
       ) : (
@@ -360,7 +361,7 @@ export const SignInForm: React.FC = () => {
         >
           {problem}
           <label className={s.field}>
-            Email
+            {tr('Email')}
             <input
               type="email"
               required
@@ -379,14 +380,14 @@ export const SignInForm: React.FC = () => {
           */}
           <div className={s.fieldTop}>
             <label className={s.fieldLabel} htmlFor={passwordId}>
-              Password
+              {tr('Password')}
             </label>
             <button
               type="button"
               className={s.linkBtn}
               onClick={() => {
                 if (!email) {
-                  setError('Enter your email first.')
+                  setError(tr('Enter your email first.'))
                   return
                 }
                 // The reset pane is its own shape, so this does not go
@@ -401,14 +402,14 @@ export const SignInForm: React.FC = () => {
                     setPassword('')
                     setPane('reset')
                   } catch (err) {
-                    setError(err instanceof Error ? err.message : 'Could not start a reset.')
+                    setError(err instanceof Error ? err.message : tr('Could not start a reset.'))
                   } finally {
                     setBusy(false)
                   }
                 })()
               }}
             >
-              Forgot?
+              {tr('Forgot?')}
             </button>
           </div>
           <input
@@ -418,15 +419,15 @@ export const SignInForm: React.FC = () => {
             value={password}
             onChange={(e) => setPassword(e.target.value)}
             autoComplete="current-password"
-            placeholder="Leave empty to get a code by email"
+            placeholder={tr('Leave empty to get a code by email')}
           />
           <button type="submit" className={s.formCta} disabled={busy || !email || available === null}>
             {busy ? <Spinner /> : null}
-            Sign in
+            {tr('Sign in')}
           </button>
           <div className={s.authAlt}>
             <button type="button" className={s.linkBtn} disabled={busy} onClick={() => void openBrowser('signin')}>
-              Use a browser instead
+              {tr('Use a browser instead')}
             </button>
           </div>
         </form>

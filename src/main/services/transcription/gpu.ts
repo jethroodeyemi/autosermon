@@ -14,6 +14,7 @@
  * proof is the engine's own greeting on stderr. `provenBackend` is that proof;
  * nothing here should be reported to the operator as fact without it.
  */
+import { tr } from '../../../shared/i18n'
 import { spawn } from 'node:child_process'
 import { app } from 'electron'
 
@@ -142,7 +143,7 @@ export const detectGpu = async (): Promise<GpuReport> => {
       name: 'Apple Silicon',
       driver: null,
       accelerable: true,
-      reason: 'Can run on the graphics chip'
+      reason: tr('Can run on the graphics chip')
     }
   }
 
@@ -159,7 +160,7 @@ export const detectGpu = async (): Promise<GpuReport> => {
         name,
         driver,
         accelerable: false,
-        reason: 'No graphics card engine to download here. Use “Locate engine” to choose one.'
+        reason: tr('No graphics card engine to download here. Use “Locate engine” to choose one.')
       }
     }
     if (driver !== null && driver < CUDA_DRIVER_FLOOR) {
@@ -168,7 +169,7 @@ export const detectGpu = async (): Promise<GpuReport> => {
         name,
         driver,
         accelerable: false,
-        reason: `Update the NVIDIA driver to ${CUDA_DRIVER_FLOOR} or newer (installed: ${driver.toFixed(2)}).`
+        reason: tr('Update the NVIDIA driver to {CUDA_DRIVER_FLOOR} or newer (installed: {value}).', { CUDA_DRIVER_FLOOR, value: driver.toFixed(2) })
       }
     }
     return {
@@ -176,7 +177,7 @@ export const detectGpu = async (): Promise<GpuReport> => {
       name,
       driver,
       accelerable: true,
-      reason: 'Can run on the NVIDIA graphics card'
+      reason: tr('Can run on the NVIDIA graphics card')
     }
   }
 
@@ -188,7 +189,7 @@ export const detectGpu = async (): Promise<GpuReport> => {
       name: (amd ?? intel)?.deviceString ?? null,
       driver: null,
       accelerable: false,
-      reason: 'AMD and Intel graphics are not supported'
+      reason: tr('AMD and Intel graphics are not supported')
     }
   }
 
@@ -197,7 +198,7 @@ export const detectGpu = async (): Promise<GpuReport> => {
     name: found[0]?.deviceString ?? null,
     driver: null,
     accelerable: false,
-    reason: 'No supported graphics card'
+    reason: tr('No supported graphics card')
   }
 }
 

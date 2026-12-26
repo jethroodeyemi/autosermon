@@ -11,6 +11,7 @@
  * a window action (`RENDERER_SCOPES`).
  */
 import { formatPlanPrice, monthlyFigure, sellablePlans, type Plan } from '@shared/entitlements'
+import { sermonLanguage } from '@shared/languages'
 import { messageFields } from '@shared/messages'
 import { itemSize, sizeOf } from '@shared/sizes'
 import { isLiveOutput, isStageOutput } from '@shared/stage'
@@ -27,6 +28,7 @@ import { SETTINGS_BY_ACTION, SETTINGS_GUIDE, redactSettings } from './settings-g
 import { ActionError, type ActionEnv } from './types'
 import { keyedOnAir, sourceName, switcherCameras } from '@shared/stream'
 import { framingWords } from '@shared/framing'
+import { folded } from '@shared/words'
 
 export interface ReadParams {
   scope: string
@@ -120,7 +122,7 @@ const page = <T>(list: T[], p: ReadParams, fallback = 25): { total: number; offs
   return { total: list.length, offset, entries: list.slice(offset, offset + limit) }
 }
 
-const matches = (name: string, query?: string): boolean => !query || name.toLowerCase().includes(query.trim().toLowerCase())
+const matches = (name: string, query?: string): boolean => !query || folded(name).includes(folded(query.trim()))
 
 const words = (text: string, max = 160): string => (text.length > max ? `${text.slice(0, max)}…` : text)
 
@@ -663,7 +665,7 @@ export const readScope = async (p: ReadParams, env: ActionEnv): Promise<unknown>
     case 'transcription': {
       const t = ctx.settings().transcription
       const status = await ctx.invoke('transcribe:status')
-      return { status: { state: status.state, mode: status.mode, elapsed: status.elapsed, ...(status.message ? { message: status.message } : {}), ...(status.setup ? { setup: status.setup } : {}) }, mode: t.mode, cloudProvider: t.cloudProvider, localModel: t.localModel, language: t.language, microphoneId: t.microphoneId, noiseReduction: t.noiseReduction, remoteUrl: t.remoteUrl }
+      return { status: { state: status.state, mode: status.mode, elapsed: status.elapsed, ...(status.message ? { message: status.message } : {}), ...(status.setup ? { setup: status.setup } : {}) }, mode: t.mode, cloudProvider: t.cloudProvider, localModel: t.localModel, language: sermonLanguage(ctx.settings()), microphoneId: t.microphoneId, noiseReduction: t.noiseReduction, remoteUrl: t.remoteUrl }
     }
     case 'speech_models':
       return ctx.invoke('transcribe:localModels')

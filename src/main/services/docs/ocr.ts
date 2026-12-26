@@ -124,9 +124,11 @@ export const readPictures = async (paths: string[], workDir: string): Promise<Ma
       /*
        * The largest line, with the lines beside it set the same size: a heading
        * set over three lines — "Introduction: / The Car Is / Running, Sir!" —
-       * is one heading. A line of under four letters is a logo mark, not one.
+       * is one heading. A line of under four letters is a logo mark, not one;
+       * in Chinese, Japanese and Korean two characters are a word.
        */
-      const candidates = lines.map((line, at) => ({ ...line, at })).filter((l) => l.text.replace(/[^a-z]/gi, '').length >= 4)
+      const enough = (text: string): boolean => (text.match(/[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/gu)?.length ?? 0) >= 2 || (text.match(/\p{L}/gu)?.length ?? 0) >= 4
+      const candidates = lines.map((line, at) => ({ ...line, at })).filter((l) => enough(l.text))
       const top = [...candidates].sort((a, b) => b.size - a.size)[0]
       let headline = lines[0]!.text
       if (top) {

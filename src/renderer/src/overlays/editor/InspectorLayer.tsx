@@ -3,6 +3,8 @@
  * media options. Shown for shapes, icons and media, and reachable for any
  * layer when you need exact numbers.
  */
+import { tr, trn } from '@shared/i18n'
+import { shownName } from '@/lib/shownName'
 import React from 'react'
 import type { Layer, LayerCondition, LayerShadow, LayerShowWhen, MediaAsset, MediaCrop, MediaFit, Rect } from '@shared/types'
 import { isGradientFill } from '@shared/shape-geometry'
@@ -100,7 +102,7 @@ export const InspectorLayer: React.FC<InspectorLayerProps> = ({
     return (
       <div className={s.emptyPanel}>
         <span style={{ fontSize: 18, opacity: 0.5 }}>▢</span>
-        <span>No layer selected</span>
+        <span>{tr('No layer selected')}</span>
       </div>
     )
   }
@@ -136,10 +138,10 @@ export const InspectorLayer: React.FC<InspectorLayerProps> = ({
   const radiusField =
     radius !== null ? (
       <label className={s.fieldLabel}>
-        Corner radius
+        {tr('Corner radius')}
         <NumberInput
           className={s.numInput}
-          aria-label="Corner radius"
+          aria-label={tr('Corner radius')}
           value={radius}
           min={0}
           max={2000}
@@ -153,7 +155,7 @@ export const InspectorLayer: React.FC<InspectorLayerProps> = ({
     <>
       <div className={s.rowBetween}>
         <span style={{ fontWeight: 600, fontSize: 13 }} className="truncate">
-          {layer.name}
+          {shownName(layer.name)}
         </span>
         <Badge mono>
           {LAYER_GLYPH[layer.kind]} {LAYER_KIND_NAME[layer.kind]}
@@ -163,22 +165,22 @@ export const InspectorLayer: React.FC<InspectorLayerProps> = ({
       {themeBox && (
         <label
           className={s.check}
-          title="Applies to slide text boxes with the same name"
+          title={tr('Applies to slide text boxes with the same name')}
         >
           <input
             type="checkbox"
-            aria-label="Styles slides’ text of this name"
+            aria-label={tr('Styles slides’ text of this name')}
             checked={themeBox.on}
             onChange={(e) => themeBox.onChange(e.target.checked)}
           />
-          Styles slides’ “{layer.name}” text
+          {tr('Styles slides’ “{name}” text', { name: layer.name })}
         </label>
       )}
 
       {slideBox && (
-        <label className={s.check} title="Scales slide content to fit this layer">
-          <input type="checkbox" aria-label="Slides fit inside" checked={slideBox.on} onChange={(e) => slideBox.onChange(e.target.checked)} />
-          Slides fit inside
+        <label className={s.check} title={tr('Scales slide content to fit this layer')}>
+          <input type="checkbox" aria-label={tr('Slides fit inside')} checked={slideBox.on} onChange={(e) => slideBox.onChange(e.target.checked)} />
+          {tr('Slides fit inside')}
         </label>
       )}
 
@@ -187,8 +189,8 @@ export const InspectorLayer: React.FC<InspectorLayerProps> = ({
           [
             ['X', layer.rect.x, -20000, (v: number) => setRect({ x: v }, 'x')],
             ['Y', layer.rect.y, -20000, (v: number) => setRect({ y: v }, 'y')],
-            ['Width', layer.rect.w, 8, (v: number) => setRect({ w: v }, 'w')],
-            ['Height', layer.rect.h, 8, (v: number) => setRect({ h: v }, 'h')]
+            [tr('Width'), layer.rect.w, 8, (v: number) => setRect({ w: v }, 'w')],
+            [tr('Height'), layer.rect.h, 8, (v: number) => setRect({ h: v }, 'h')]
           ] as Array<[string, number, number, (v: number) => void]>
         ).map(([label, value, min, set]) => (
           <label key={label} className={s.fieldLabel}>
@@ -196,7 +198,7 @@ export const InspectorLayer: React.FC<InspectorLayerProps> = ({
             <NumberInput
               className={s.numInput}
               aria-label={label}
-              title={layer.locked ? 'Unlock the layer first' : undefined}
+              title={layer.locked ? tr('Unlock the layer first') : undefined}
               disabled={layer.locked}
               value={value}
               min={min}
@@ -207,11 +209,11 @@ export const InspectorLayer: React.FC<InspectorLayerProps> = ({
           </label>
         ))}
         <label className={s.fieldLabel}>
-          Rotation
+          {tr('Rotation')}
           <NumberInput
             className={s.numInput}
-            aria-label="Rotation"
-            title={layer.locked ? 'Unlock the layer first' : 'Degrees, clockwise'}
+            aria-label={tr('Rotation')}
+            title={layer.locked ? tr('Unlock the layer first') : tr('Degrees, clockwise')}
             disabled={layer.locked}
             value={layer.rotation ?? 0}
             min={-360}
@@ -224,9 +226,9 @@ export const InspectorLayer: React.FC<InspectorLayerProps> = ({
 
       {(fill !== null || strokeable) && (
         <div className={s.section}>
-          <div className={s.secLabel}>Fill &amp; stroke</div>
+          <div className={s.secLabel}>{tr('Fill & stroke')}</div>
           {layer.kind === 'shape' && onPatch && (
-            <div className={s.group} role="group" aria-label="Fill type">
+            <div className={s.group} role="group" aria-label={tr('Fill type')}>
               {(['color', 'gradient'] as const).map((kind) => (
                 <button
                   key={kind}
@@ -238,7 +240,7 @@ export const InspectorLayer: React.FC<InspectorLayerProps> = ({
                     if (kind === 'color' && isGradientFill(layer.fill)) patch({ fill: gradient?.from ?? '#ffffff' })
                   }}
                 >
-                  {kind === 'color' ? 'Color' : 'Gradient'}
+                  {kind === 'color' ? tr('Color') : tr('Gradient')}
                 </button>
               ))}
             </div>
@@ -246,7 +248,7 @@ export const InspectorLayer: React.FC<InspectorLayerProps> = ({
           {fill !== null && !(layer.kind === 'shape' && isGradientFill(layer.fill)) && (
             <ColorField
               value={fill === 'transparent' ? '#ffffff' : fill}
-              title={layer.kind === 'icon' ? 'Icon color' : 'Fill color'}
+              title={layer.kind === 'icon' ? tr('Icon color') : tr('Fill color')}
               width={150}
               onChange={onFill}
             />
@@ -254,13 +256,13 @@ export const InspectorLayer: React.FC<InspectorLayerProps> = ({
           {layer.kind === 'shape' && isGradientFill(layer.fill) && (
             gradient ? (
               <div className={s.inline}>
-                <ColorField value={gradient.from} title="Gradient start color" width={80} onChange={(hex) => patch({ fill: gradientCss({ ...gradient, from: hex }) }, 'gradfrom')} />
-                <ColorField value={gradient.to} title="Gradient end color" width={80} onChange={(hex) => patch({ fill: gradientCss({ ...gradient, to: hex }) }, 'gradto')} />
+                <ColorField value={gradient.from} title={tr('Gradient start color')} width={80} onChange={(hex) => patch({ fill: gradientCss({ ...gradient, from: hex }) }, 'gradfrom')} />
+                <ColorField value={gradient.to} title={tr('Gradient end color')} width={80} onChange={(hex) => patch({ fill: gradientCss({ ...gradient, to: hex }) }, 'gradto')} />
                 <NumberInput
                   className={s.numInput}
                   style={{ width: 64 }}
-                  title="Gradient angle, degrees"
-                  aria-label="Gradient angle"
+                  title={tr('Gradient angle, degrees')}
+                  aria-label={tr('Gradient angle')}
                   value={gradient.angle}
                   min={-360}
                   max={360}
@@ -269,7 +271,7 @@ export const InspectorLayer: React.FC<InspectorLayerProps> = ({
                 />
               </div>
             ) : (
-              <Input mono value={layer.fill} aria-label="Gradient" title="CSS gradient" onChange={(e) => patch({ fill: e.target.value }, 'gradcss')} style={{ height: 28 }} />
+              <Input mono value={layer.fill} aria-label={tr('Gradient')} title={tr('CSS gradient')} onChange={(e) => patch({ fill: e.target.value }, 'gradcss')} style={{ height: 28 }} />
             )
           )}
           {strokeable && (
@@ -280,15 +282,15 @@ export const InspectorLayer: React.FC<InspectorLayerProps> = ({
                   checked={stroke !== null}
                   onChange={(e) => onStroke(e.target.checked ? { width: framed ? 6 : 3, color: '#ffffff' } : null)}
                 />
-                {framed ? 'Border' : 'Stroke'}
+                {framed ? tr('Border') : tr('Stroke')}
               </label>
               {stroke && (
                 <div className={s.inline}>
                   <NumberInput
                     className={s.numInput}
                     style={{ width: 64 }}
-                    title="Stroke width"
-                    aria-label="Stroke width"
+                    title={tr('Stroke width')}
+                    aria-label={tr('Stroke width')}
                     value={stroke.width}
                     min={0}
                     max={500}
@@ -297,7 +299,7 @@ export const InspectorLayer: React.FC<InspectorLayerProps> = ({
                   />
                   <ColorField
                     value={stroke.color}
-                    title="Stroke color"
+                    title={tr('Stroke color')}
                     width={96}
                     onChange={(hex) => onStroke({ ...stroke, color: hex }, `strokec:${layer.id}`)}
                   />
@@ -306,13 +308,13 @@ export const InspectorLayer: React.FC<InspectorLayerProps> = ({
             </>
           )}
           <div className={s.inline} style={{ fontSize: 12, color: 'var(--fg-subtle)' }}>
-            Opacity
+            {tr('Opacity')}
             <input
               type="range"
               min={0}
               max={100}
               value={Math.round(layer.opacity * 100)}
-              aria-label="Layer opacity"
+              aria-label={tr('Layer opacity')}
               onChange={(e) => onOpacity(Number(e.target.value) / 100)}
               style={{ flex: 1 }}
             />
@@ -325,13 +327,13 @@ export const InspectorLayer: React.FC<InspectorLayerProps> = ({
       {!strokeable && fill === null && (
         <div className={s.section}>
           <div className={s.inline} style={{ fontSize: 12, color: 'var(--fg-subtle)' }}>
-            Opacity
+            {tr('Opacity')}
             <input
               type="range"
               min={0}
               max={100}
               value={Math.round(layer.opacity * 100)}
-              aria-label="Layer opacity"
+              aria-label={tr('Layer opacity')}
               onChange={(e) => onOpacity(Number(e.target.value) / 100)}
               style={{ flex: 1 }}
             />
@@ -343,14 +345,14 @@ export const InspectorLayer: React.FC<InspectorLayerProps> = ({
 
       {isMedia && (
         <div className={s.section}>
-          <div className={s.secLabel}>Media</div>
+          <div className={s.secLabel}>{tr('Media')}</div>
           {/* What a person browses, and the file this layer already shows even when it is a deck's own picture. */}
           <AssetSelect
             media={media}
             kind="media"
             value={layer.assetId}
-            title="Media library asset"
-            empty="No pictures or videos in the media library"
+            title={tr('Media library asset')}
+            empty={tr('No pictures or videos in the media library')}
             onPick={pickAsset}
           />
           <div className={s.inline}>
@@ -360,10 +362,10 @@ export const InspectorLayer: React.FC<InspectorLayerProps> = ({
               // Either kind: a Media layer takes a picture or a video.
               onClick={() => onPickMedia('media')}
             >
-              Choose media…
+              {tr('Choose media…')}
             </button>
             {layer.url && (
-              <Input mono value={layer.url} readOnly title="Remote media URL" style={{ height: 28 }} />
+              <Input mono value={layer.url} readOnly title={tr('Remote media URL')} style={{ height: 28 }} />
             )}
           </div>
           <FitControls
@@ -375,15 +377,15 @@ export const InspectorLayer: React.FC<InspectorLayerProps> = ({
             <>
               <label className={s.check}>
                 <input type="checkbox" checked={layer.autoplay} onChange={(e) => onMedia({ autoplay: e.target.checked })} />
-                Autoplay video
+                {tr('Autoplay video')}
               </label>
               <label className={s.check}>
                 <input type="checkbox" checked={layer.loop} onChange={(e) => onMedia({ loop: e.target.checked })} />
-                Loop
+                {tr('Loop')}
               </label>
-              <label className={s.check} title="Audience screens only">
+              <label className={s.check} title={tr('Audience screens only')}>
                 <input type="checkbox" checked={!layer.muted} onChange={(e) => onMedia({ muted: !e.target.checked })} />
-                Play sound
+                {tr('Play sound')}
               </label>
             </>
           )}
@@ -392,31 +394,31 @@ export const InspectorLayer: React.FC<InspectorLayerProps> = ({
 
       {layer.kind === 'videoInput' && (
         <div className={s.section}>
-          <div className={s.secLabel}>Video input</div>
+          <div className={s.secLabel}>{tr('Video input')}</div>
           {videoInputs.length === 0 ? (
-            <p className={s.note}>No video inputs yet. Add one in Settings → Inputs</p>
+            <p className={s.note}>{tr('No video inputs yet. Add one in Settings → Inputs')}</p>
           ) : (
             <Select
               value={layer.inputId ?? ''}
-              aria-label="Video input"
+              aria-label={tr('Video input')}
               onChange={(e) => onVideoInput?.({ inputId: e.target.value || null })}
               options={[
-                ...(layer.inputId && !videoInputs.some((v) => v.id === layer.inputId) ? [{ value: layer.inputId, label: 'Not available' }] : []),
-                ...(!layer.inputId ? [{ value: '', label: 'Choose an input' }] : []),
+                ...(layer.inputId && !videoInputs.some((v) => v.id === layer.inputId) ? [{ value: layer.inputId, label: tr('Not available') }] : []),
+                ...(!layer.inputId ? [{ value: '', label: tr('Choose an input') }] : []),
                 ...videoInputs.map((v) => ({ value: v.id, label: v.name }))
               ]}
             />
           )}
           <label className={s.fieldLabel}>
-            Fit
+            {tr('Fit')}
             <Select
               value={layer.fit}
-              aria-label="Fit"
+              aria-label={tr('Fit')}
               onChange={(e) => onVideoInput?.({ fit: e.target.value as 'contain' | 'cover' | 'fill' })}
               options={[
-                { value: 'cover', label: 'Scale to Fill' },
-                { value: 'contain', label: 'Scale to Fit' },
-                { value: 'fill', label: 'Stretch to Fill' }
+                { value: 'cover', label: tr('Scale to Fill') },
+                { value: 'contain', label: tr('Scale to Fit') },
+                { value: 'fill', label: tr('Stretch to Fill') }
               ]}
             />
           </label>
@@ -425,11 +427,11 @@ export const InspectorLayer: React.FC<InspectorLayerProps> = ({
 
       {layer.kind === 'videoInput' && onPatch && (
         <div className={s.section}>
-          <div className={s.secLabel}>Framing</div>
+          <div className={s.secLabel}>{tr('Framing')}</div>
           <div className={s.two} style={{ gridTemplateColumns: '1fr 1fr 1fr' }}>
             {(
               [
-                ['Zoom', 'scale', 1, 1, 8, 2],
+                [tr('Zoom'), 'scale', 1, 1, 8, 2],
                 ['X %', 'x', 0, -100, 100, 1],
                 ['Y %', 'y', 0, -100, 100, 1]
               ] as const
@@ -438,7 +440,7 @@ export const InspectorLayer: React.FC<InspectorLayerProps> = ({
                 {label}
                 <NumberInput
                   className={s.numInput}
-                  aria-label={`Camera ${key === 'scale' ? 'zoom' : key}`}
+                  aria-label={key === 'scale' ? tr('Camera zoom') : key === 'x' ? tr('Camera x') : tr('Camera y')}
                   value={layer.crop?.[key] ?? rest}
                   min={min}
                   max={max}
@@ -457,36 +459,36 @@ export const InspectorLayer: React.FC<InspectorLayerProps> = ({
 
       {layer.kind === 'qr' && onPatch && (
         <div className={s.section}>
-          <div className={s.secLabel}>QR code</div>
+          <div className={s.secLabel}>{tr('QR code')}</div>
           <label className={s.fieldLabel}>
-            Link or text
+            {tr('Link or text')}
             <Input
               value={layer.text}
               maxLength={QR_TEXT_MAX}
-              aria-label="QR code link"
+              aria-label={tr('QR code link')}
               placeholder="https://"
               onChange={(e) => patch({ text: e.target.value }, 'qrtext')}
               style={{ height: 28 }}
             />
           </label>
           <div className={s.inline}>
-            <ColorField value={layer.color} title="Code color" width={96} onChange={(hex) => patch({ color: hex }, 'qrcolor')} />
+            <ColorField value={layer.color} title={tr('Code color')} width={96} onChange={(hex) => patch({ color: hex }, 'qrcolor')} />
             <label className={s.check}>
               <input
                 type="checkbox"
                 checked={layer.background !== null}
-                aria-label="QR code background"
+                aria-label={tr('QR code background')}
                 onChange={(e) => patch({ background: e.target.checked ? '#ffffff' : null })}
               />
-              Background
+              {tr('Background')}
             </label>
             {layer.background !== null && (
-              <ColorField value={layer.background} title="Background color" width={96} onChange={(hex) => patch({ background: hex }, 'qrbg')} />
+              <ColorField value={layer.background} title={tr('Background color')} width={96} onChange={(hex) => patch({ background: hex }, 'qrbg')} />
             )}
           </div>
           <label className={s.fieldLabel}>
-            Margin (squares)
-            <NumberInput className={s.numInput} aria-label="QR code margin" value={layer.margin} min={0} max={8} decimals={0} onCommit={(n) => n !== null && patch({ margin: n })} />
+            {tr('Margin (squares)')}
+            <NumberInput className={s.numInput} aria-label={tr('QR code margin')} value={layer.margin} min={0} max={8} decimals={0} onCommit={(n) => n !== null && patch({ margin: n })} />
           </label>
         </div>
       )}
@@ -497,11 +499,11 @@ export const InspectorLayer: React.FC<InspectorLayerProps> = ({
       {!themeBox?.on && <LayerVisibility layer={layer} boxNames={boxNames} onShowWhen={onShowWhen} />}
 
       <div className={s.actions}>
-        <button type="button" className={s.actionBtn} title={`Duplicate layer (${keyLabel('Mod+D')})`} onClick={onDuplicate}>
-          Duplicate
+        <button type="button" className={s.actionBtn} title={tr('Duplicate layer ({key})', { key: keyLabel('Mod+D') })} onClick={onDuplicate}>
+          {tr('Duplicate')}
         </button>
-        <button type="button" className={cx(s.actionBtn, s.actionDanger)} title="Delete layer (Del)" onClick={onDelete}>
-          Delete
+        <button type="button" className={cx(s.actionBtn, s.actionDanger)} title={tr('Delete layer (Del)')} onClick={onDelete}>
+          {tr('Delete')}
         </button>
       </div>
     </>
@@ -514,11 +516,11 @@ const ShadowFields: React.FC<{ shadow: LayerShadow | null; onChange: (next: Laye
     <label className={s.check}>
       <input
         type="checkbox"
-        aria-label="Shadow"
+        aria-label={tr('Shadow')}
         checked={shadow !== null}
         onChange={(e) => onChange(e.target.checked ? { x: 0, y: 12, blur: 32, color: 'rgba(0,0,0,0.55)' } : null)}
       />
-      Shadow
+      {tr('Shadow')}
     </label>
     {shadow && (
       <>
@@ -527,14 +529,14 @@ const ShadowFields: React.FC<{ shadow: LayerShadow | null; onChange: (next: Laye
             [
               ['X', 'x', -500, 500],
               ['Y', 'y', -500, 500],
-              ['Blur', 'blur', 0, 500]
+              [tr('Blur'), 'blur', 0, 500]
             ] as const
           ).map(([label, key, min, max]) => (
             <label key={key} className={s.fieldLabel}>
               {label}
               <NumberInput
                 className={s.numInput}
-                aria-label={`Shadow ${key}`}
+                aria-label={key === 'x' ? tr('Shadow x') : key === 'y' ? tr('Shadow y') : tr('Shadow blur')}
                 value={shadow[key]}
                 min={min}
                 max={max}
@@ -544,7 +546,7 @@ const ShadowFields: React.FC<{ shadow: LayerShadow | null; onChange: (next: Laye
             </label>
           ))}
         </div>
-        <ColorField value={shadow.color} title="Shadow color" width={150} onChange={(hex) => onChange({ ...shadow, color: hex }, 'shadowcolor')} />
+        <ColorField value={shadow.color} title={tr('Shadow color')} width={150} onChange={(hex) => onChange({ ...shadow, color: hex }, 'shadowcolor')} />
       </>
     )}
   </div>
@@ -571,10 +573,10 @@ const LayerVisibility: React.FC<{
   }
   return (
     <div className={s.section} data-layer-visibility="">
-      <div className={s.secLabel}>Visibility</div>
+      <div className={s.secLabel}>{tr('Visibility')}</div>
       <Select
-        title="Shown"
-        aria-label="Shown"
+        title={tr('Shown')}
+        aria-label={tr('Shown')}
         value={when ? when.match : 'always'}
         onChange={(e) => {
           const v = e.target.value
@@ -582,16 +584,16 @@ const LayerVisibility: React.FC<{
           else set({ match: v === 'any' ? 'any' : 'all', conditions: when?.conditions.length ? when.conditions : [{ box: first, test: 'has-text' }] })
         }}
         options={[
-          { value: 'always', label: 'Always' },
-          { value: 'all', label: 'When all of these are met' },
-          { value: 'any', label: 'When any of these is met' }
+          { value: 'always', label: tr('Always') },
+          { value: 'all', label: tr('When all of these are met') },
+          { value: 'any', label: tr('When any of these is met') }
         ]}
       />
       {when?.conditions.map((c, i) => (
         <div key={i} className={s.inline} data-layer-condition={i}>
           <Select
-            title="Text box"
-            aria-label="Text box"
+            title={tr('Text box')}
+            aria-label={tr('Text box')}
             value={c.box}
             onChange={(e) => change(i, { box: e.target.value })}
             // A box no longer on the slide stays listed, so the condition reads as it was set.
@@ -599,21 +601,21 @@ const LayerVisibility: React.FC<{
             style={{ flex: 1, minWidth: 0 }}
           />
           <Select
-            title="Condition"
-            aria-label="Condition"
+            title={tr('Condition')}
+            aria-label={tr('Condition')}
             value={c.test}
             onChange={(e) => change(i, { test: e.target.value === 'no-text' ? 'no-text' : 'has-text' })}
             options={[
-              { value: 'has-text', label: 'Has text' },
-              { value: 'no-text', label: 'Has no text' }
+              { value: 'has-text', label: tr('Has text') },
+              { value: 'no-text', label: tr('Has no text') }
             ]}
             style={{ flex: 1, minWidth: 0 }}
           />
           <button
             type="button"
             className={s.miniBtn}
-            title="Remove condition"
-            aria-label="Remove condition"
+            title={tr('Remove condition')}
+            aria-label={tr('Remove condition')}
             onClick={() => set({ ...when, conditions: when.conditions.filter((_, j) => j !== i) })}
           >
             ×
@@ -626,20 +628,20 @@ const LayerVisibility: React.FC<{
           className={s.textBtn}
           onClick={() => set({ ...when, conditions: [...when.conditions, { box: first, test: 'has-text' }] })}
         >
-          + Condition
+          {tr('+ Condition')}
         </button>
       )}
     </div>
   )
 }
 
-const ALIGN: Array<[AlignEdge, string, string]> = [
-  ['left', '⇤', 'Align left'],
-  ['center', '↔', 'Align center'],
-  ['right', '⇥', 'Align right'],
-  ['top', '⤒', 'Align top'],
-  ['middle', '↕', 'Align middle'],
-  ['bottom', '⤓', 'Align bottom']
+const alignments = (): Array<[AlignEdge, string, string]> => [
+  ['left', '⇤', tr('Align left')],
+  ['center', '↔', tr('Align center')],
+  ['right', '⇥', tr('Align right')],
+  ['top', '⤒', tr('Align top')],
+  ['middle', '↕', tr('Align middle')],
+  ['bottom', '⤓', tr('Align bottom')]
 ]
 
 export interface InspectorLayersProps {
@@ -657,34 +659,34 @@ export const InspectorLayers: React.FC<InspectorLayersProps> = ({ layers, onAlig
   return (
     <>
       <div className={s.section}>
-        <div className={s.secLabel}>{layers.length} layers selected</div>
-        <div className={s.inline} role="group" aria-label="Align">
-          {ALIGN.map(([edge, glyph, label]) => (
+        <div className={s.secLabel}>{trn(layers.length, '{n} layers selected', '{n} layers selected')}</div>
+        <div className={s.inline} role="group" aria-label={tr('Align')}>
+          {alignments().map(([edge, glyph, label]) => (
             <button key={edge} type="button" className={s.actionBtn} title={label} aria-label={label} onClick={() => onAlign(edge)}>
               {glyph}
             </button>
           ))}
         </div>
         <div className={s.inline} style={{ fontSize: 12, color: 'var(--fg-subtle)' }}>
-          Opacity
+          {tr('Opacity')}
           <input
             type="range"
             min={0}
             max={100}
             value={opacity}
-            aria-label="Opacity of the selected layers"
+            aria-label={tr('Opacity of the selected layers')}
             onChange={(e) => onOpacity(Number(e.target.value) / 100)}
             style={{ flex: 1 }}
           />
-          <span className={s.mono}>{same ? `${opacity}%` : 'Mixed'}</span>
+          <span className={s.mono}>{same ? `${opacity}%` : tr('Mixed')}</span>
         </div>
       </div>
       <div className={s.actions}>
-        <button type="button" className={s.actionBtn} title={`Duplicate layers (${keyLabel('Mod+D')})`} onClick={onDuplicate}>
-          Duplicate
+        <button type="button" className={s.actionBtn} title={tr('Duplicate layers ({key})', { key: keyLabel('Mod+D') })} onClick={onDuplicate}>
+          {tr('Duplicate')}
         </button>
-        <button type="button" className={cx(s.actionBtn, s.actionDanger)} title="Delete layers (Del)" onClick={onDelete}>
-          Delete
+        <button type="button" className={cx(s.actionBtn, s.actionDanger)} title={tr('Delete layers (Del)')} onClick={onDelete}>
+          {tr('Delete')}
         </button>
       </div>
     </>

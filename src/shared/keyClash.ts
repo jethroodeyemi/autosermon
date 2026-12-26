@@ -10,6 +10,8 @@
  * Chords are the recorder's own: "Mod+Shift+Alt+Key", Mod being Ctrl, or ⌘ on a
  * Mac (renderer/lib/chord.ts).
  */
+import { menuLetter } from './chrome'
+import { tr } from './i18n'
 
 export type KeyPlatform = 'win32' | 'darwin' | 'linux'
 
@@ -26,6 +28,9 @@ export interface FixedChord {
 
 const NOT_MAC: KeyPlatform[] = ['win32', 'linux']
 
+/** Alt and the letter a menu of the title bar opens on, which is the language's own: Alt+D for the Datei menu. */
+const menuChord = (label: string): string => `Alt+${menuLetter(label)}`
+
 /*
  * The application menu's shortcuts (main/menu.ts), the title bar's Alt+letter
  * mnemonics, and the keys the window answers to itself (useHotkeys.ts and the
@@ -35,62 +40,62 @@ const NOT_MAC: KeyPlatform[] = ['win32', 'linux']
  * fails.
  */
 export const FIXED_CHORDS: FixedChord[] = [
-  { chord: 'Mod+Shift+N', use: 'New Playlist' },
-  { chord: 'Mod+N', use: 'New Presentation' },
-  { chord: 'Mod+O', use: 'Import' },
-  { chord: 'Mod+Shift+E', use: 'Export' },
-  { chord: 'Mod+Alt+B', use: 'Back Up', platforms: ['darwin'] },
-  { chord: 'Mod+Z', use: 'Undo' },
-  { chord: 'Mod+Y', use: 'Redo', platforms: ['win32'] },
-  { chord: 'Mod+Shift+Z', use: 'Redo', platforms: ['darwin', 'linux'] },
-  { chord: 'Mod+X', use: 'Cut' },
-  { chord: 'Mod+C', use: 'Copy' },
-  { chord: 'Mod+V', use: 'Paste' },
+  { chord: 'Mod+Shift+N', get use() { return tr('New Playlist') } },
+  { chord: 'Mod+N', get use() { return tr('New Presentation') } },
+  { chord: 'Mod+O', get use() { return tr('Import') } },
+  { chord: 'Mod+Shift+E', get use() { return tr('Export') } },
+  { chord: 'Mod+Alt+B', get use() { return tr('Back Up') }, platforms: ['darwin'] },
+  { chord: 'Mod+Z', get use() { return tr('Undo') } },
+  { chord: 'Mod+Y', get use() { return tr('Redo') }, platforms: ['win32'] },
+  { chord: 'Mod+Shift+Z', get use() { return tr('Redo') }, platforms: ['darwin', 'linux'] },
+  { chord: 'Mod+X', get use() { return tr('Cut') } },
+  { chord: 'Mod+C', get use() { return tr('Copy') } },
+  { chord: 'Mod+V', get use() { return tr('Paste') } },
   // macOS's own ⌥⇧⌘V, which Electron gives the role.
-  { chord: 'Mod+Shift+Alt+V', use: 'Paste and Match Style', platforms: ['darwin'] },
-  { chord: 'Mod+A', use: 'Select All' },
-  { chord: 'Mod+0', use: 'Actual Size' },
-  { chord: 'Mod+=', use: 'Zoom In' },
-  { chord: 'Mod++', use: 'Zoom In' },
-  { chord: 'Mod+Shift++', use: 'Zoom In' },
-  { chord: 'Mod+-', use: 'Zoom Out' },
-  { chord: 'F11', use: 'Toggle Full Screen', platforms: NOT_MAC },
-  { chord: 'Mod+Enter', use: 'Audience On' },
-  { chord: 'Mod+Shift+X', use: 'Clear Output' },
-  { chord: 'Mod+/', use: 'Keyboard Shortcuts' },
-  { chord: 'Mod+Q', use: 'Quit', platforms: ['darwin', 'linux'] },
-  { chord: 'Mod+H', use: 'Hide', platforms: ['darwin'] },
-  { chord: 'Mod+Alt+H', use: 'Hide Others', platforms: ['darwin'] },
-  { chord: 'Mod+M', use: 'Minimize', platforms: ['darwin'] },
+  { chord: 'Mod+Shift+Alt+V', get use() { return tr('Paste and Match Style') }, platforms: ['darwin'] },
+  { chord: 'Mod+A', get use() { return tr('Select All') } },
+  { chord: 'Mod+0', get use() { return tr('Actual Size') } },
+  { chord: 'Mod+=', get use() { return tr('Zoom In') } },
+  { chord: 'Mod++', get use() { return tr('Zoom In') } },
+  { chord: 'Mod+Shift++', get use() { return tr('Zoom In') } },
+  { chord: 'Mod+-', get use() { return tr('Zoom Out') } },
+  { chord: 'F11', get use() { return tr('Toggle Full Screen') }, platforms: NOT_MAC },
+  { chord: 'Mod+Enter', get use() { return tr('Audience On') } },
+  { chord: 'Mod+Shift+X', get use() { return tr('Clear Output') } },
+  { chord: 'Mod+/', get use() { return tr('Keyboard Shortcuts') } },
+  { chord: 'Mod+Q', get use() { return tr('Quit') }, platforms: ['darwin', 'linux'] },
+  { chord: 'Mod+H', get use() { return tr('Hide') }, platforms: ['darwin'] },
+  { chord: 'Mod+Alt+H', get use() { return tr('Hide Others') }, platforms: ['darwin'] },
+  { chord: 'Mod+M', get use() { return tr('Minimize') }, platforms: ['darwin'] },
 
   // The title bar's menus, opened with Alt and the letter (Windows and Linux).
-  { chord: 'Alt+F', use: 'the File menu', platforms: NOT_MAC },
-  { chord: 'Alt+E', use: 'the Edit menu', platforms: NOT_MAC },
-  { chord: 'Alt+V', use: 'the View menu', platforms: NOT_MAC },
-  { chord: 'Alt+O', use: 'the Output menu', platforms: NOT_MAC },
-  { chord: 'Alt+H', use: 'the Help menu', platforms: NOT_MAC },
+  { get chord() { return menuChord(tr('&File')) }, get use() { return tr('the File menu') }, platforms: NOT_MAC },
+  { get chord() { return menuChord(tr('&Edit')) }, get use() { return tr('the Edit menu') }, platforms: NOT_MAC },
+  { get chord() { return menuChord(tr('&View')) }, get use() { return tr('the View menu') }, platforms: NOT_MAC },
+  { get chord() { return menuChord(tr('&Output')) }, get use() { return tr('the Output menu') }, platforms: NOT_MAC },
+  { get chord() { return menuChord(tr('&Help')) }, get use() { return tr('the Help menu') }, platforms: NOT_MAC },
 
   // The window's own keys.
-  { chord: 'Shift+?', use: 'the shortcut sheet' },
-  { chord: '?', use: 'the shortcut sheet' },
-  { chord: 'Escape', use: 'closing a window' },
-  { chord: 'Tab', use: 'moving between controls' },
-  { chord: 'Shift+Tab', use: 'moving between controls' },
-  { chord: 'ArrowRight', use: 'Next slide', owner: 'nextSlide' },
-  { chord: 'PageDown', use: 'Next slide', owner: 'nextSlide' },
-  { chord: 'ArrowLeft', use: 'Previous slide', owner: 'prevSlide' },
-  { chord: 'PageUp', use: 'Previous slide', owner: 'prevSlide' },
+  { chord: 'Shift+?', get use() { return tr('the shortcut sheet') } },
+  { chord: '?', get use() { return tr('the shortcut sheet') } },
+  { chord: 'Escape', get use() { return tr('closing a window') } },
+  { chord: 'Tab', get use() { return tr('moving between controls') } },
+  { chord: 'Shift+Tab', get use() { return tr('moving between controls') } },
+  { chord: 'ArrowRight', get use() { return tr('Next slide') }, owner: 'nextSlide' },
+  { chord: 'PageDown', get use() { return tr('Next slide') }, owner: 'nextSlide' },
+  { chord: 'ArrowLeft', get use() { return tr('Previous slide') }, owner: 'prevSlide' },
+  { chord: 'PageUp', get use() { return tr('Previous slide') }, owner: 'prevSlide' },
 
   // The deck's, with slides selected.
-  { chord: 'Enter', use: 'Quick edit' },
-  { chord: 'Shift+Enter', use: 'Go live' },
+  { chord: 'Enter', get use() { return tr('Quick edit') } },
+  { chord: 'Shift+Enter', get use() { return tr('Go live') } },
   // ProPresenter's Open Edit Mode (Ctrl+E); F2 is its Clear Slide.
-  { chord: 'Mod+E', use: 'Edit slide' },
-  { chord: 'E', use: 'Edit slide' },
-  { chord: 'Mod+R', use: 'Reflow' },
-  { chord: 'Delete', use: 'Delete slides' },
-  { chord: 'Mod+Backspace', use: 'Delete slides', platforms: ['darwin'] },
-  { chord: 'Mod+D', use: 'Duplicate slides' }
+  { chord: 'Mod+E', get use() { return tr('Edit slide') } },
+  { chord: 'E', get use() { return tr('Edit slide') } },
+  { chord: 'Mod+R', get use() { return tr('Reflow') } },
+  { chord: 'Delete', get use() { return tr('Delete slides') } },
+  { chord: 'Mod+Backspace', get use() { return tr('Delete slides') }, platforms: ['darwin'] },
+  { chord: 'Mod+D', get use() { return tr('Duplicate slides') } }
 ]
 
 /** What has a chord already. */
@@ -180,6 +185,6 @@ export function sectionKeyClash(index: number, key: string, bindings: KeyBinding
   for (const [id, b] of Object.entries(bindings.hotkeys)) {
     if (id !== VOICE_KEY && b.enabled && b.key && same(b.key, named)) return { kind: 'hotkey', id }
   }
-  if (key === '?') return { kind: 'fixed', use: 'the shortcut sheet' }
+  if (key === '?') return { kind: 'fixed', use: tr('the shortcut sheet') }
   return null
 }

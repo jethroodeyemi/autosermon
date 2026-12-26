@@ -8,8 +8,11 @@
  * Schedule screen in step with a schedule the main process saved. Each call
  * answers with what happened, which goes back to the model.
  */
+import { tr } from '@shared/i18n'
+import { shownRef } from '@shared/book-name'
 import type { AssistantTarget, AssistantUiCall, Id, Schedule } from '@shared/types'
 import { BUNDLED_FONTS } from '@shared/fonts'
+import { folded } from '@shared/words'
 import { RAIL_TABS, assistantWindowFacts, useStore, type RailTab, type Screen } from '@/store'
 import { saveUnsavedWork } from '@/hooks/useUnsavedWork'
 import { readInstalledFonts } from '@/lib/fonts'
@@ -27,7 +30,9 @@ const done = (summary: string, extra: Record<string, unknown> = {}): UiOutcome =
 const fail = (error: string): UiOutcome => ({ ok: false, error })
 const wait = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms))
 
-const SCREEN_NAMES: Record<Screen, string> = { service: 'Presentation', verses: 'Bible', timer: 'Schedule', live: 'Live', settings: 'Settings' }
+const SCREEN_NAMES: Record<Screen, string> = { get service() { return tr('Presentation') }, get verses() { return tr('Bible') }, get timer() { return tr('Schedule') }, get live() { return tr('Live') }, get settings() { return tr('Settings') } }
+
+const TAB_NAMES: Record<RailTab, string> = { get audio() { return tr('Audio') }, get messages() { return tr('Messages') }, get props() { return tr('Props') }, get stage() { return tr('Stage') }, get timer() { return tr('Timer') }, get macros() { return tr('Macros') } }
 
 /* ------------------------------------------------------------- devices */
 
@@ -68,8 +73,8 @@ const pickDevice = (list: Array<{ id: string; label: string }>, ref: string, nou
   if (ref === 'default') return { id: 'default', label: `Default system ${noun}` }
   const byId = list.find((d) => d.id === ref)
   if (byId) return byId
-  const key = ref.trim().toLowerCase()
-  const named = list.filter((d) => d.label.toLowerCase().includes(key))
+  const key = folded(ref.trim())
+  const named = list.filter((d) => folded(d.label).includes(key))
   if (named.length === 1) return named[0]
   const listed = list.map((d) => `${d.label} (${d.id})`).join('; ')
   throw new Error(named.length > 1 ? `More than one ${noun} matches "${ref}": ${listed}.` : `There is no ${noun} "${ref}". This computer has: ${listed || 'none'}.`)
@@ -80,7 +85,7 @@ const setMicrophone = async (device: { id: string; label: string }): Promise<UiO
   if (!st.settings) return fail('Settings are not loaded yet.')
   const before = st.settings.transcription.microphoneId
   await st.patchSettings({ transcription: { microphoneId: device.id } })
-  return done(`The transcription microphone is now ${device.label}`, {
+  return done(tr('The transcription microphone is now {name}', { name: device.label }), {
     deviceId: device.id,
     undo: { path: 'transcription.microphoneId', before: { transcription: { microphoneId: before } } }
   })
@@ -180,7 +185,7 @@ const loadSchedule = async (id: Id | null): Promise<void> => {
 const showSchedule = async (id: Id): Promise<void> => {
   const parts = await api()['library:parts'](['schedules'], null)
   const found = (parts.schedules ?? []).find((s) => s.id === id)
-  if (!found) throw new Error('It was deleted.')
+  if (!found) throw new Error(tr('It was deleted.'))
   await api()['timer:setSchedule'](found)
   useStore.setState({ schedule: found })
 }
@@ -190,38 +195,38 @@ const openWindow = (which: string): UiOutcome => {
   switch (which) {
     case 'media':
       st.setOverlay({ mediaModal: 'media' })
-      return done('Opened the media window')
+      return done(tr('Opened the media window'))
     case 'translations':
       st.setOverlay({ translationsModal: true })
-      return done('Opened the translations window')
+      return done(tr('Opened the translations window'))
     case 'import_text':
       st.setOverlay({ quickImportOpen: true })
-      return done('Opened Import text')
+      return done(tr('Opened Import text'))
     case 'ai_slides':
       st.setOverlay({ quickImportOpen: 'ai' })
-      return done('Opened the AI slide builder')
+      return done(tr('Opened the AI slide builder'))
     case 'transcript_history':
       st.setOverlay({ transcriptHistoryOpen: true })
-      return done('Opened transcript history')
+      return done(tr('Opened transcript history'))
     case 'shortcuts':
       st.setOverlay({ shortcutsOpen: true })
-      return done('Opened the shortcuts')
+      return done(tr('Opened the shortcuts'))
     case 'quick_timer':
       st.setOverlay({ quickTimerOpen: true })
-      return done('Opened Quick timer')
+      return done(tr('Opened Quick timer'))
     case 'recovered_changes':
       st.setOverlay({ draftRecoveryOpen: true })
-      return done('Opened Recovered changes')
+      return done(tr('Opened Recovered changes'))
     case 'tour':
       st.setOverlay({ tourOpen: true })
-      return done('Started the tour')
+      return done(tr('Started the tour'))
     case 'whats_new':
       st.setOverlay({ updateOpen: true })
       // With no release found, the window says so and offers a check.
-      return done(st.update.version ? 'Opened What’s new' : 'Opened What’s new; no update is on offer')
+      return done(st.update.version ? tr('Opened What’s new') : tr('Opened What’s new; no update is available'))
     case 'search':
       st.setOverlay({ searchOpen: true })
-      return done('Opened search')
+      return done(tr('Opened search'))
     default:
       return fail(`There is no window "${which}".`)
   }
@@ -239,26 +244,26 @@ export async function runAssistantCall(call: AssistantUiCall): Promise<UiOutcome
         const screen = str(a.screen) as Screen
         if (screen === 'settings' && typeof a.page === 'string') {
           st.setSettingsPage(a.page)
-          return done('Opened Settings')
+          return done(tr('Opened Settings'))
         }
         if (!SCREEN_NAMES[screen]) return fail(`There is no screen "${screen}".`)
         st.setScreen(screen)
         if (screen === 'service') st.showPlaylist()
-        return done(`Opened ${SCREEN_NAMES[screen]}`)
+        return done(tr('Opened {name}', { name: SCREEN_NAMES[screen] }))
       }
       case 'open_screen': {
         const screen = str(a.screen) as Screen
         if (!SCREEN_NAMES[screen]) return fail(`There is no screen "${screen}".`)
         st.setScreen(screen)
         if (screen === 'service') st.showPlaylist()
-        return done(`Opened ${SCREEN_NAMES[screen]}`)
+        return done(tr('Opened {name}', { name: SCREEN_NAMES[screen] }))
       }
       case 'open_settings':
         st.setSettingsPage(str(a.page) || 'account', typeof a.tab === 'string' ? a.tab : null)
-        return done(`Opened Settings → ${str(a.page)}`)
+        return done(tr('Opened Settings'))
       case 'sign_in':
         st.setSettingsPage('account')
-        return done('Opened Settings → Account for signing in')
+        return done(tr('Opened Settings → Account for signing in'))
       case 'open_item': {
         const item = st.items.find((i) => i.id === a.itemId)
         if (!item) return fail('That presentation is not in the library.')
@@ -269,7 +274,7 @@ export async function runAssistantCall(call: AssistantUiCall): Promise<UiOutcome
         }
         st.revealItem(item.id, typeof a.slide === 'number' ? a.slide : 0, entry)
         if (a.alone === true) st.showOpenItem(true)
-        return done(`Opened ${item.name}${a.alone === true ? ' on its own' : ''}`)
+        return done(tr('Opened {name}', { name: item.name }))
       }
       case 'select_slide': {
         const item = st.items.find((i) => i.id === st.activeItemId)
@@ -277,7 +282,7 @@ export async function runAssistantCall(call: AssistantUiCall): Promise<UiOutcome
         if (!item) return fail('No presentation is open.')
         if (!Number.isInteger(slide) || slide < 0 || slide >= item.slides.length) return fail(`${item.name} has slides 0 to ${item.slides.length - 1}.`)
         st.selectSlide(slide)
-        return done(`Selected slide ${slide + 1} of ${item.name}`)
+        return done(tr('Selected slide {n} of {name}', { n: slide + 1, name: item.name }))
       }
       case 'open_editor': {
         const id = str(a.itemId)
@@ -289,7 +294,7 @@ export async function runAssistantCall(call: AssistantUiCall): Promise<UiOutcome
         st.setScreen('service')
         st.setActiveItem(id)
         st.openEditor(id, typeof a.slide === 'number' ? a.slide : 0)
-        return done('Opened the slide editor')
+        return done(tr('Opened the slide editor'))
       }
       case 'open_reflow_editor': {
         const id = str(a.itemId)
@@ -303,36 +308,36 @@ export async function runAssistantCall(call: AssistantUiCall): Promise<UiOutcome
         if (useStore.getState().editorOpen) st.setOverlay({ editorOpen: false, editorThemeId: null })
         st.setScreen('service')
         // Open on this item already: its draft stays, and only a slide asked for moves it.
-        if (already && slide === undefined) return done(`The reflow editor is already open on ${item.name}`)
+        if (already && slide === undefined) return done(tr('The reflow editor is already open on {name}', { name: item.name }))
         st.openReflowEditor(id, slide)
-        return done(already ? `Moved to slide ${(slide ?? 0) + 1} in the reflow editor` : 'Opened the reflow editor')
+        return done(already ? tr('Moved to slide {n} in the reflow editor', { n: (slide ?? 0) + 1 }) : tr('Opened the reflow editor'))
       }
       case 'open_prop_editor':
       case 'open_message_theme_editor': {
         if (!(await saveUnsavedWork('overlay-editor'))) return fail('The editor could not save its changes.')
         if (call.name === 'open_prop_editor') st.openOverlayEditor('prop', str(a.propId))
         else st.openOverlayEditor('messageTheme', str(a.messageThemeId))
-        return done(call.name === 'open_prop_editor' ? 'Opened the prop in the editor' : 'Opened the message theme in the editor')
+        return done(call.name === 'open_prop_editor' ? tr('Opened the prop in the editor') : tr('Opened the message theme in the editor'))
       }
       case 'open_theme_editor':
         if (!(await saveUnsavedWork('slide-editor'))) return fail('The slide editor could not save its changes.')
         st.openThemeEditor(str(a.themeId))
-        return done('Opened the theme editor')
+        return done(tr('Opened the theme editor'))
       case 'open_template_editor':
         st.openTemplateEditor(str(a.templateId))
-        return done('Opened the template in its editor')
+        return done(tr('Opened the template in its editor'))
       case 'open_stage_layout_editor':
         st.openStageEditor((a.layoutId as string | null) ?? null, (a.outputId as string | null) ?? null)
-        return done('Opened the stage layout editor')
+        return done(tr('Opened the stage layout editor'))
       case 'open_playlist':
         st.setScreen('service')
         st.showPlaylist(str(a.playlistId))
-        return done('Opened the playlist')
+        return done(tr('Opened the playlist'))
       case 'open_folder':
         st.setScreen('service')
         st.setLeftTab('library')
         st.setLibraryView({ kind: 'folder', id: str(a.folderId) })
-        return done('Opened the folder')
+        return done(tr('Opened the folder'))
       case 'open_window':
         return openWindow(str(a.window))
       case 'close_windows': {
@@ -350,30 +355,30 @@ export async function runAssistantCall(call: AssistantUiCall): Promise<UiOutcome
         st.closeOverlays('unsaved')
         if (!held.includes('overlay-editor')) st.closeOverlayEditor()
         if (!held.includes('stage-editor')) st.closeStageEditor()
-        return done(kept ? 'Closed the open windows, except an editor whose changes could not be saved' : 'Closed the open windows')
+        return done(kept ? tr('Closed the open windows, except an editor whose changes could not be saved') : tr('Closed the open windows'))
       }
       case 'set_view':
         if (a.view === 'grid' || a.view === 'list') st.setView(a.view)
         if (typeof a.thumbnailWidth === 'number') st.setThumbWidth(a.thumbnailWidth)
-        return done('Changed the slide view')
+        return done(tr('Changed the slide view'))
       case 'show_rail_tab': {
         const tab = str(a.tab)
         if (!(RAIL_TABS as readonly string[]).includes(tab)) return fail(`There is no tab "${tab}".`)
         // The column is on the Presentation and Bible screens.
         if (st.screen !== 'service' && st.screen !== 'verses') st.setScreen('service')
         st.setRailTab(tab as RailTab)
-        return done(`Opened ${tab[0].toUpperCase()}${tab.slice(1)}`)
+        return done(tr('Opened {name}', { name: TAB_NAMES[tab as RailTab] }))
       }
       case 'set_bible_tab':
         st.setScreen('verses')
         st.setVerseTab(a.tab === 'chat' ? 'chat' : 'bible')
-        return done(`Opened the Bible ${a.tab === 'chat' ? 'chat' : 'browser'}`)
+        return done(a.tab === 'chat' ? tr('Opened the Bible chat') : tr('Opened the Bible browser'))
       case 'open_chapter': {
         st.setScreen('verses')
         st.setVerseTab('bible')
         await st.loadChapter(str(a.ref))
         const now = useStore.getState()
-        return now.bibleRef === str(a.ref) ? done(`Opened ${str(a.ref)}`, { verses: now.chapterVerses.length }) : fail(`"${str(a.ref)}" could not be opened.`)
+        return now.bibleRef === str(a.ref) ? done(tr('Opened {name}', { name: shownRef(now.bibleRef, now.chapterVerses) }), { verses: now.chapterVerses.length }) : fail(`"${str(a.ref)}" could not be opened.`)
       }
       case 'step_verse': {
         const before = st.program.content
@@ -383,48 +388,49 @@ export async function runAssistantCall(call: AssistantUiCall): Promise<UiOutcome
         // What is up, from the program itself: this window hears of the change a moment after it is made.
         const shown = (await api()['program:state']()).content
         const up = shown?.type === 'scripture' ? shown.ref : null
+        const name = shown?.type === 'scripture' ? shownRef(shown.ref, shown.verses) : ''
         if (!wasUp) {
           const selected = now.chapterVerses[now.currentVerseIndex]
-          return selected ? done(`No verse is up; selected ${selected.ref}`) : fail('No verse is up and no chapter is open.')
+          return selected ? done(tr('No verse is up; selected {ref}', { ref: shownRef(selected.ref, selected) })) : fail('No verse is up and no chapter is open.')
         }
-        return up && up !== wasUp ? done(`Showed ${up}`) : fail(`${wasUp} has no ${a.direction === 'previous' ? 'previous' : 'next'} verse.`)
+        return up && up !== wasUp ? done(tr('Showed {name}', { name })) : fail(`${wasUp} has no ${a.direction === 'previous' ? 'previous' : 'next'} verse.`)
       }
 
       /* the screens */
       case 'next_slide':
         await st.nextSlide()
-        return done('Went to the next slide')
+        return done(tr('Went to the next slide'))
       case 'previous_slide':
         await st.prevSlide()
-        return done('Went back a slide')
+        return done(tr('Went back a slide'))
       case 'show_detection': {
         const d = st.detections.find((x) => x.id === a.detectionId)
         if (!d) return fail('That detection is no longer in the panel. read scope "detections" lists them.')
         if (!d.verses.length) return fail(`${d.ref} has no verse text.`)
         await st.goLive({ type: 'scripture', verses: d.verses, ref: d.ref, translation: d.verses[0].translation || st.translation }, null)
-        return done(`Showed ${d.ref}`)
+        return done(tr('Showed {name}', { name: shownRef(d.ref, d.verses) }))
       }
       case 'show_ai_note': {
         const note = st.aiNotes.find((n) => n.id === a.noteId)
         if (!note) return fail('That note is no longer in the panel. read scope "notes" lists them.')
         await st.goLive({ type: 'note', note }, null)
-        return done('Showed the note')
+        return done(tr('Showed the note'))
       }
       case 'star_detection': {
         const d = st.detections.find((x) => x.id === a.detectionId)
         if (!d) return fail('That detection is no longer in the panel.')
         st.starDetection(d.id)
-        return done(`${d.starred ? 'Unstarred' : 'Starred'} ${d.ref}`)
+        return done(d.starred ? tr('Unstarred {id}', { id: shownRef(d.ref, d.verses) }) : tr('Starred {id}', { id: shownRef(d.ref, d.verses) }))
       }
       case 'set_auto_live': {
         const on = a.on === true
         st.setAutoLive(on)
-        if (!on && st.director?.enabled) return done('Auto live is off: the service is still followed, and nothing goes up by itself')
-        return done(`Auto live is ${on ? 'on' : 'off'}`)
+        if (!on && st.director?.enabled) return done(tr('Auto live is off: the service is still followed, and nothing goes up by itself'))
+        return done(on ? tr('Auto live is on') : tr('Auto live is off'))
       }
       case 'new_transcript':
         await st.newTranscriptSession()
-        return done('Started a new transcript')
+        return done(tr('Started a new transcript'))
 
       /* devices */
       case 'set_microphone':
@@ -439,13 +445,13 @@ export async function runAssistantCall(call: AssistantUiCall): Promise<UiOutcome
         })
         const result = useStore.getState().proPresenter.result
         if (!result?.ok) return fail(result?.reason ?? 'The import did not finish.')
-        return done(`Imported from ProPresenter: ${result.itemsCreated} new, ${result.itemsUpdated} updated, ${result.playlistsCreated} playlists`, { result })
+        return done(tr('Imported from ProPresenter: {created} new, {updated} updated, {playlists} playlists', { created: result.itemsCreated, updated: result.itemsUpdated, playlists: result.playlistsCreated }), { result })
       }
 
       /* steps that keep the window in step (effects) */
       case 'load_schedule':
         await loadSchedule((a.id as string | null) ?? null)
-        return done('The Schedule page shows it')
+        return done(tr('The Schedule page shows it'))
       default:
         return fail(`The window does not know how to ${call.name.replace(/_/g, ' ')}.`)
     }
@@ -499,10 +505,10 @@ export function openAssistantTarget(target: AssistantTarget, say?: (level: 'warn
       const id = target.id && target.id !== st.schedule?.id ? target.id : null
       const name = st.schedules.find((x) => x.id === id)?.name
       if (id && st.timer.running && st.timer.label) {
-        say?.('warn', `Another schedule is running. Stop its timer to show ${name ? `“${name}”` : 'this one'}.`)
+        say?.('warn', name ? tr('Another schedule is running. Stop its timer to show “{name}”.', { name }) : tr('Another schedule is running. Stop its timer to show this one.'))
       } else if (id) {
         void showSchedule(id).catch((err: unknown) =>
-          say?.('error', `Could not open the schedule. ${err instanceof Error ? err.message : ''}`.trim())
+          say?.('error', tr('Could not open the schedule. {reason}', { reason: err instanceof Error ? err.message : '' }).trim())
         )
       }
       st.setScreen('timer')

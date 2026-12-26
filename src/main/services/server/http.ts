@@ -14,6 +14,9 @@
  *    open to anyone on the church wi-fi who typed the address.
  *  - Nothing here returns a filesystem path, a settings blob or a secret.
  */
+import { tr, trn } from '../../../shared/i18n'
+import { inBytes } from '../../../shared/units'
+import { shownRef } from '../../../shared/book-name'
 import { createWriteStream } from 'node:fs'
 import { mkdir, readdir, rm, stat } from 'node:fs/promises'
 import path from 'node:path'
@@ -423,7 +426,7 @@ const parseMultipart = async (
   const type = req.headers['content-type'] ?? ''
   const match = /boundary=(?:"([^"]+)"|([^;]+))/i.exec(type)
   const boundary = match?.[1] ?? match?.[2]
-  if (!boundary) throw Object.assign(new Error('missing multipart boundary'), { status: 400 })
+  if (!boundary) throw Object.assign(new Error(tr('missing multipart boundary')), { status: 400 })
 
   const sep = Buffer.from(`\r\n--${boundary.trim()}`)
   const result: MultipartResult = { fields: {}, files: [] }
@@ -463,7 +466,7 @@ const parseMultipart = async (
     for await (const raw of req) {
       const chunk = Buffer.isBuffer(raw) ? raw : Buffer.from(String(raw))
       total += chunk.length
-      if (total > opts.maxBytes) throw Object.assign(new Error('upload too large'), { status: 413 })
+      if (total > opts.maxBytes) throw Object.assign(new Error(tr('upload too large')), { status: 413 })
       buf = buf.length ? Buffer.concat([buf, chunk]) : chunk
 
       let progress = true
@@ -491,12 +494,12 @@ const parseMultipart = async (
           if (end === -1) {
             // A part's headers are a line or two; never let a request make them an endless buffer.
             if (buf.length > MAX_PART_HEADER_BYTES) {
-              throw Object.assign(new Error('part headers too large'), { status: 431 })
+              throw Object.assign(new Error(tr('part headers too large')), { status: 431 })
             }
             break
           }
           if (end > MAX_PART_HEADER_BYTES) {
-            throw Object.assign(new Error('part headers too large'), { status: 431 })
+            throw Object.assign(new Error(tr('part headers too large')), { status: 431 })
           }
           const head = buf.subarray(0, end).toString('utf8')
           buf = buf.subarray(end + 4)
@@ -506,7 +509,7 @@ const parseMultipart = async (
           const mime = /content-type:\s*([^\r\n;]+)/i.exec(head)?.[1]?.trim() ?? 'application/octet-stream'
           if (typeof filename === 'string' && filename.length > 0) {
             if (result.files.length >= opts.maxFiles) {
-              throw Object.assign(new Error('too many files in one upload'), { status: 413 })
+              throw Object.assign(new Error(tr('too many files in one upload')), { status: 413 })
             }
             const clean = sanitizeName(filename)
             const tempPath = path.join(opts.dir, `.upload-${randomUUID()}.part`)
@@ -550,7 +553,7 @@ const parseMultipart = async (
         }
       }
     }
-    if (state !== 'done') throw Object.assign(new Error('upload ended early'), { status: 400 })
+    if (state !== 'done') throw Object.assign(new Error(tr('upload ended early')), { status: 400 })
     return result
   } catch (err) {
     await cleanup()
@@ -596,7 +599,7 @@ export const createHttpApp = (deps: HttpDeps): Express => {
     received += count
     if (receivedTimer) clearTimeout(receivedTimer)
     receivedTimer = setTimeout(() => {
-      ctx.toast('success', `Received ${received} file${received === 1 ? '' : 's'} over the network.`)
+      ctx.toast('success', trn(received, 'Received {n} file over the network.', 'Received {n} files over the network.'))
       received = 0
       receivedTimer = null
     }, RECEIVED_TOAST_MS)
@@ -679,7 +682,7 @@ export const createHttpApp = (deps: HttpDeps): Express => {
   const displayGate = (): { allowed: boolean; message: string } => {
     const verdict = ctx.services.account?.gate('webOutput')
     if (verdict && !verdict.allowed) return { allowed: false, message: verdict.message }
-    if (!ctx.settings().display.web.enabled) return { allowed: false, message: 'The web display is off.' }
+    if (!ctx.settings().display.web.enabled) return { allowed: false, message: tr('The web display is off.') }
     return { allowed: true, message: '' }
   }
 
@@ -706,7 +709,7 @@ export const createHttpApp = (deps: HttpDeps): Express => {
   app.get('/display', (_req, res) => {
     const gate = displayGate()
     if (!gate.allowed) {
-      res.status(403).type('html').send(noticePage('Web display', gate.message))
+      res.status(403).type('html').send(noticePage(tr('Web display'), gate.message))
       return
     }
     res.type('html').send(displayPage({ version: deps.version, display: deps.displayConfig() }))
@@ -745,15 +748,15 @@ export const createHttpApp = (deps: HttpDeps): Express => {
    * would double what anyone could try against the one PIN.
    */
   const REMOTE_PIN_PAGES = {
-    '/remote': { title: 'Remote control', action: '/remote/pin' },
-    '/messages': { title: 'Messages', action: '/messages/pin' }
+    '/remote': { title: tr('Remote control'), action: '/remote/pin' },
+    '/messages': { title: tr('Messages'), action: '/messages/pin' }
   } as const
   type RemotePinPage = keyof typeof REMOTE_PIN_PAGES
 
   const remoteLocked = (page: RemotePinPage): string =>
     noticePage(
       REMOTE_PIN_PAGES[page].title,
-      `Set a remote PIN in Settings → Network on ${ctx.settings().account.deviceName}.`
+      tr('Set a remote PIN in Settings → Network on {computer}.', { computer: ctx.settings().account.deviceName })
     )
 
   const remotePin = (page: RemotePinPage, error?: string): string => pinPage({ ...REMOTE_PIN_PAGES[page], error })
@@ -781,12 +784,12 @@ export const createHttpApp = (deps: HttpDeps): Express => {
         return
       }
       if (!mayTryPin(req, 'remote')) {
-        res.status(429).type('html').send(remotePin(page, 'Too many tries. Wait a minute, then try again.'))
+        res.status(429).type('html').send(remotePin(page, tr('Too many tries. Wait a minute, then try again.')))
         return
       }
       const given = String(body(req).pin ?? '').trim()
       if (!safeEqual(given, pin)) {
-        res.status(401).type('html').send(remotePin(page, 'Incorrect PIN. Try again.'))
+        res.status(401).type('html').send(remotePin(page, tr('Incorrect PIN. Try again.')))
         return
       }
       const token = openSession(deps.remoteSessions, pin)
@@ -847,18 +850,18 @@ export const createHttpApp = (deps: HttpDeps): Express => {
   app.get('/media', (req, res) => {
     const s = ctx.settings()
     if (!s.network.remoteMedia.enabled) {
-      res.status(404).type('html').send(errorPage(404, 'Media upload is turned off. Turn on Upload page in Settings → Network.'))
+      res.status(404).type('html').send(errorPage(404, tr('Media upload is turned off. Turn on Upload page in Settings → Network.')))
       return
     }
     if (!mediaUnlocked(req)) {
-      res.type('html').send(pinPage({ title: 'Upload media', action: '/media/pin' }))
+      res.type('html').send(pinPage({ title: tr('Upload media'), action: '/media/pin' }))
       return
     }
     res.type('html').send(
       mediaPage({
         version: deps.version,
         maxBytes: MAX_UPLOAD_BYTES,
-        accept: 'Photos, videos and audio',
+        accept: tr('Photos, videos and audio'),
         deviceName: ctx.settings().account.deviceName
       })
     )
@@ -867,7 +870,7 @@ export const createHttpApp = (deps: HttpDeps): Express => {
   app.post('/media/pin', express.urlencoded({ extended: false, limit: '4kb' }), (req, res) => {
     const s = ctx.settings()
     if (!s.network.remoteMedia.enabled) {
-      res.status(404).type('html').send(errorPage(404, 'Media upload is turned off.'))
+      res.status(404).type('html').send(errorPage(404, tr('Media upload is turned off.')))
       return
     }
     const pin = s.network.remoteMedia.pin.trim()
@@ -875,7 +878,7 @@ export const createHttpApp = (deps: HttpDeps): Express => {
       res
         .status(429)
         .type('html')
-        .send(pinPage({ title: 'Upload media', action: '/media/pin', error: 'Too many tries. Wait a minute, then try again.' }))
+        .send(pinPage({ title: tr('Upload media'), action: '/media/pin', error: tr('Too many tries. Wait a minute, then try again.') }))
       return
     }
     const given = String(body(req).pin ?? '').trim()
@@ -885,18 +888,18 @@ export const createHttpApp = (deps: HttpDeps): Express => {
       res.redirect(303, '/media')
       return
     }
-    res.status(401).type('html').send(pinPage({ title: 'Upload media', action: '/media/pin', error: 'Incorrect PIN. Try again.' }))
+    res.status(401).type('html').send(pinPage({ title: tr('Upload media'), action: '/media/pin', error: tr('Incorrect PIN. Try again.') }))
   })
 
   app.post(
     '/media/upload',
     guard(async (req, res) => {
       const s = ctx.settings()
-      if (!s.network.remoteMedia.enabled) return fail(res, 404, 'remote media upload is disabled')
+      if (!s.network.remoteMedia.enabled) return fail(res, 404, tr('remote media upload is disabled'))
       if (!mediaUnlocked(req)) return fail(res, 401, 'pin required')
       const declared = Number(req.headers['content-length'] ?? 0)
       if (Number.isFinite(declared) && declared > MAX_UPLOAD_BYTES) {
-        return fail(res, 413, `larger than ${Math.round(MAX_UPLOAD_BYTES / (1024 * 1024))} MB`)
+        return fail(res, 413, tr('larger than {size}', { size: inBytes(Math.round(MAX_UPLOAD_BYTES / (1024 * 1024)), 2) }))
       }
 
       await mkdir(ctx.paths.media, { recursive: true })
@@ -909,9 +912,9 @@ export const createHttpApp = (deps: HttpDeps): Express => {
         })
       } catch (err) {
         const status = typeof (err as { status?: number }).status === 'number' ? (err as { status: number }).status : 400
-        return fail(res, status, err instanceof Error ? err.message : 'upload failed')
+        return fail(res, status, err instanceof Error ? err.message : tr('upload failed'))
       }
-      if (parsed.files.length === 0) return fail(res, 400, 'no file in the request')
+      if (parsed.files.length === 0) return fail(res, 400, tr('no file in the request'))
 
       const accepted: StagedUpload[] = []
       const rejected: string[] = []
@@ -931,7 +934,7 @@ export const createHttpApp = (deps: HttpDeps): Express => {
         }
       }
       if (accepted.length === 0) {
-        return fail(res, 415, rejected.length ? 'unsupported file type' : 'nothing accepted')
+        return fail(res, 415, rejected.length ? tr('unsupported file type') : tr('nothing accepted'))
       }
       let added: number
       try {
@@ -1011,7 +1014,7 @@ export const createHttpApp = (deps: HttpDeps): Express => {
   api.use((req, res, next) => {
     if (!limiter.take(req.ip ?? req.socket.remoteAddress ?? 'unknown')) {
       res.setHeader('Retry-After', '1')
-      json(res, 429, { ok: false, error: 'Too many requests. Try again in a moment.' })
+      json(res, 429, { ok: false, error: tr('Too many requests. Try again in a moment.') })
       return
     }
     const s = ctx.settings()
@@ -1071,7 +1074,7 @@ export const createHttpApp = (deps: HttpDeps): Express => {
       }
     }
     if (content.type === 'scripture') {
-      return { type: 'scripture', ref: content.ref, translation: content.translation, verses: content.verses.length }
+      return { type: 'scripture', ref: shownRef(content.ref, content.verses), translation: content.translation, verses: content.verses.length }
     }
     if (content.type === 'note') return { type: 'note', text: content.note.text, kind: content.note.type }
     return { type: 'message', text: content.text }
@@ -1326,11 +1329,11 @@ export const createHttpApp = (deps: HttpDeps): Express => {
     }
     const message = controls.messages().find((m) => m.id === id)
     if (!message) {
-      fail(res, 404, 'That message is no longer in the library.')
+      fail(res, 404, tr('That message is no longer in the library.'))
       return null
     }
     if (phoneOnly(res) && message.phonePage !== true) {
-      fail(res, 403, 'That message is not on the phone page.')
+      fail(res, 403, tr('That message is not on the phone page.'))
       return null
     }
     return message
@@ -1353,8 +1356,8 @@ export const createHttpApp = (deps: HttpDeps): Express => {
           : messageValuesFrom(message.text, raw ?? {})
       if (!values) return fail(res, 400, 'values must be an object')
       const missing = missingFields(message.text, values)
-      if (missing.length > 0) return fail(res, 400, `Fill in ${missing.join(', ')}.`)
-      if (!(await controls.showMessage(message.id, values))) return fail(res, 404, 'That message is no longer in the library.')
+      if (missing.length > 0) return fail(res, 400, tr('Fill in {fields}.', { fields: missing.join(', ') }))
+      if (!(await controls.showMessage(message.id, values))) return fail(res, 404, tr('That message is no longer in the library.'))
       json(res, 200, { ok: true, id: message.id, values })
     })
   )
@@ -1390,7 +1393,7 @@ export const createHttpApp = (deps: HttpDeps): Express => {
   const step = (delta: number): RequestHandler =>
     guard(async (_req, res) => {
       const result = await controls.step(delta)
-      if (!result.ok) return fail(res, 409, result.error ?? 'Cannot move from the current output.')
+      if (!result.ok) return fail(res, 409, result.error ?? tr('Cannot move from the current output.'))
       json(res, 200, { ok: true, itemId: result.itemId, slideIndex: result.slideIndex, ref: result.ref })
     })
 
@@ -1576,7 +1579,7 @@ export const createHttpApp = (deps: HttpDeps): Express => {
       fail(res, 404, 'unknown endpoint')
       return
     }
-    res.status(404).type('html').send(errorPage(404, 'Page not found.'))
+    res.status(404).type('html').send(errorPage(404, tr('Page not found.')))
   })
 
   app.use((err: unknown, req: Request, res: Response, _next: NextFunction) => {
@@ -1586,7 +1589,7 @@ export const createHttpApp = (deps: HttpDeps): Express => {
     const status = typeof raw === 'number' && raw >= 400 && raw < 600 ? raw : 500
     const message = err instanceof Error ? err.message : 'internal error'
     if (req.originalUrl.startsWith('/api/') || req.originalUrl.startsWith('/media/upload')) fail(res, status, message)
-    else res.status(status).type('html').send(errorPage(status, 'Something went wrong.'))
+    else res.status(status).type('html').send(errorPage(status, tr('Something went wrong.')))
   })
 
   return app

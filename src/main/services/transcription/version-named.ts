@@ -16,7 +16,8 @@
  * paragraph is handed over again every time it grows, and a name read twice
  * would switch twice.
  */
-import { spokenForms } from './requests/grammar'
+import { tr } from '../../../shared/i18n'
+import { asNamed, spokenForms, versionNamedIn } from './version-names'
 import type { ServiceContext } from '../../context'
 import type { BibleTranslation } from '../../../shared/types'
 
@@ -185,18 +186,25 @@ export const createVersionFollower = (ctx: ServiceContext): VersionFollower => (
     if (installed.length < 2) return null
 
     // The fresh words with a few before them, so a name split by the arrival still reads.
-    const whole = plain(paragraph)
-    const tail = plain(fresh)
-    const at = whole.lastIndexOf(tail)
-    const before = at > 0 ? whole.slice(0, at).trim().split(' ').slice(-LEAD_WORDS).join(' ') : ''
-    const text = before ? `${before} ${tail}` : tail
-    const found = namedVersion(text, before ? before.length + 1 : 0, installed)
+    const lead = (as: (text: string) => string): { text: string; from: number } => {
+      const whole = as(paragraph)
+      const tail = as(fresh)
+      const at = whole.lastIndexOf(tail)
+      const before = at > 0 ? whole.slice(0, at).trim().split(' ').slice(-LEAD_WORDS).join(' ') : ''
+      return { text: before ? `${before} ${tail}` : tail, from: before ? before.length + 1 : 0 }
+    }
+    const named = lead(asNamed)
+    let found = versionNamedIn(named.text, named.from, installed, bible.defaultTranslation)
+    if (found === undefined) {
+      const { text, from } = lead(plain)
+      found = namedVersion(text, from, installed)
+    }
     if (!found) return null
     if (found.id.toLowerCase() === (bible.defaultTranslation || '').toLowerCase()) return null
 
     void ctx.patchSettings({ bible: { defaultTranslation: found.id } })
     ctx.emit({ type: 'transcription:version', id: found.id, said: found.said, at: Date.now() })
-    ctx.toast('info', `Switched to ${found.id}.`)
+    ctx.toast('info', tr('Switched to {id}.', { id: found.id }))
     return found
   }
 })

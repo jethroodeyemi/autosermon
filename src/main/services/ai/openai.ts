@@ -4,6 +4,7 @@
  * Groq and AutoSermon Cloud speak the same dialect, so the transport lives
  * here and those providers supply a different base URL, label and paths.
  */
+import { tr } from '../../../shared/i18n'
 import type {
   AiCompletionRequest,
   AiCompletionResponse,
@@ -272,7 +273,7 @@ export const openaiEmbed = async (
 
   const rows = asArray(res.data)
   if (rows.length !== texts.length) {
-    throw new AiError(o.provider, 'The embedding response did not cover every input.')
+    throw new AiError(o.provider, tr('The embedding response did not cover every input.'))
   }
   return rows.map((row) => toFloat32(asRecord(row)?.embedding))
 }

@@ -9,7 +9,7 @@
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { cloudProvider } from '../../src/main/services/ai/cloud'
-import { AiError, CLOUD_NOT_CONNECTED, CLOUD_UNREACHABLE } from '../../src/main/services/ai/providers'
+import { AiError, cloudNotConnected, cloudUnreachable } from '../../src/main/services/ai/providers'
 import type { AiCompletionRequest } from '../../src/shared/types'
 
 const BASE = 'http://gateway.test/api/v1'
@@ -75,7 +75,7 @@ describe('a Cloud completion', () => {
   })
 
   it('refuses without a token, before any request', async () => {
-    await expect(cloudProvider.complete(req(), null, BASE, signal())).rejects.toThrow(CLOUD_NOT_CONNECTED)
+    await expect(cloudProvider.complete(req(), null, BASE, signal())).rejects.toThrow(cloudNotConnected())
     expect(fetchMock).not.toHaveBeenCalled()
   })
 })
@@ -117,7 +117,7 @@ describe('what the operator reads when the gateway says no', () => {
 
   it('says to check the connection when the gateway cannot be reached', async () => {
     fetchMock.mockRejectedValue(new TypeError('fetch failed'))
-    await expect(cloudProvider.complete(req(), TOKEN, BASE, signal())).rejects.toThrow(CLOUD_UNREACHABLE)
+    await expect(cloudProvider.complete(req(), TOKEN, BASE, signal())).rejects.toThrow(cloudUnreachable())
   })
 })
 

@@ -3,6 +3,9 @@
  * merged into one time-ordered feed with the auto-live / paraphrase / AI note
  * switches that govern how the feed fills.
  */
+import { appLocale, tr, trn, trx } from '@shared/i18n'
+import { shownRef } from '@shared/book-name'
+import { textLanguage } from '@shared/typesetting'
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { AiNote, Detection } from '@shared/types'
 import {
@@ -15,7 +18,7 @@ import {
   useToast,
   type MenuItemSpec
 } from '@/components/ui'
-import { HELD_BACK, heldBack } from '@/lib/heldNotes'
+import { heldBackLabel, heldBack } from '@/lib/heldNotes'
 import { onScreen } from '@/lib/live'
 import { useStableCallback } from '@/lib/useStableCallback'
 import { useStore, type DetFilter } from '@/store'
@@ -25,10 +28,10 @@ import s from './bible.module.css'
 import { keyLabel } from '@/lib/chord'
 
 const FILTERS: Array<{ value: DetFilter; label: string; title: string }> = [
-  { value: 'All', label: 'All', title: 'Verses and notes' },
-  { value: 'Verses', label: 'Verses', title: 'Detected verses' },
-  { value: 'AI Notes', label: 'Notes', title: 'AI notes' },
-  { value: 'Starred', label: '★', title: 'Starred' }
+  { value: 'All', get label() { return tr('All') }, get title() { return tr('Verses and notes') } },
+  { value: 'Verses', get label() { return tr('Verses') }, get title() { return tr('Detected verses') } },
+  { value: 'AI Notes', get label() { return tr('Notes') }, get title() { return tr('AI notes') } },
+  { value: 'Starred', label: '★', get title() { return tr('Starred') } }
 ]
 
 type FeedRow =
@@ -36,10 +39,10 @@ type FeedRow =
   | { kind: 'note'; at: number; id: string; note: AiNote }
 
 const noteTypeLabel: Record<AiNote['type'], string> = {
-  point: 'Point',
-  quote: 'Quote',
-  application: 'Application',
-  summary: 'Summary'
+  get point() { return tr('Point') },
+  get quote() { return tr('Quote') },
+  get application() { return tr('Application') },
+  get summary() { return tr('Summary') }
 }
 
 /** Marks one detection read without a round-trip; the feed is session state. */
@@ -84,8 +87,8 @@ export const DetectedPanel: React.FC = () => {
   const autoLive = useStore((st) => st.autoLive)
   const autoRunning = useStore((st) => st.director?.enabled === true)
   const autoLiveTitle = autoRunning
-    ? 'Show songs, verses and notes automatically'
-    : 'Show detected verses automatically'
+    ? tr('Show songs, verses and notes automatically')
+    : tr('Show detected verses automatically')
   const setAutoLive = useStore((st) => st.setAutoLive)
   /*
    * Settings, status and program value by value: each arrives as a new
@@ -206,7 +209,7 @@ export const DetectedPanel: React.FC = () => {
 
   const exportDetected = useCallback(async () => {
     if (detections.length === 0) {
-      push('warn', 'Nothing has been detected yet.')
+      push('warn', tr('Nothing has been detected yet.'))
       return
     }
     const body = detections
@@ -214,12 +217,12 @@ export const DetectedPanel: React.FC = () => {
       .sort((a, b) => a.at - b.at)
       .map(
         (d) =>
-          `${new Date(d.at).toLocaleTimeString()}  ${d.ref}  (${d.kind}, ${Math.round(d.confidence)}%)\n` +
+          `${new Date(d.at).toLocaleTimeString(appLocale())}  ${refShown(d)}  (${d.kind === 'paraphrase' ? tr('paraphrase') : tr('direct')}, ${Math.round(d.confidence)}%)\n` +
           `${d.verses.map((v) => `${v.verse}. ${v.text}`).join('\n')}` +
-          (d.sourceText ? `\n  heard: ${d.sourceText}` : '')
+          (d.sourceText ? `\n  ${tr('heard: {text}', { text: d.sourceText })}` : '')
       )
       .join('\n\n')
-    const text = `AutoSermon detected verses\n${new Date().toLocaleString()}\n\n${body}\n`
+    const text = `${tr('AutoSermon detected verses')}\n${new Date().toLocaleString(appLocale())}\n\n${body}\n`
     // The main process reports whether the file was actually written, or
     // cancelled, so this never claims success before anything is saved.
     await window.autosermon['bible:exportDetections'](text).catch(() => undefined)
@@ -233,31 +236,31 @@ export const DetectedPanel: React.FC = () => {
 
   const panelMenu = useCallback(
     (): MenuItemSpec[] => [
-      { label: 'Clear detected', disabled: nothingToClear, onSelect: () => setConfirmClear(true) },
-      { label: 'Export detected verses', disabled: detections.length === 0, onSelect: () => void exportDetected() },
-      { label: 'Mark all as read', disabled: unread === 0, onSelect: markAllRead },
+      { label: tr('Clear detected'), disabled: nothingToClear, onSelect: () => setConfirmClear(true) },
+      { label: tr('Export detected verses'), disabled: detections.length === 0, onSelect: () => void exportDetected() },
+      { label: tr('Mark all as read'), disabled: unread === 0, onSelect: markAllRead },
       { sep: true },
-      { label: 'Bible & AI settings…', onSelect: () => setSettingsPage('bible') }
+      { label: tr('Bible & AI settings…'), onSelect: () => setSettingsPage('bible') }
     ],
     [nothingToClear, detections.length, unread, exportDetected, setSettingsPage]
   )
 
   const detectionMenu = (d: Detection): MenuItemSpec[] => [
     {
-      label: 'Go live',
+      label: tr('Go live'),
       right: keyLabel('Shift+Enter'),
       onSelect: () => {
         markLive(d.id)
         void actions.goLiveVerses(d.verses, d.ref, 'detection')
       }
     },
-    { label: 'Add as slide', onSelect: () => void actions.addSlide(verseText(d), d.ref) },
-    { label: 'Open in Bible tab', onSelect: () => void actions.openInBibleTab(d.ref, d.verses[0]?.verse) },
-    { label: 'Copy text', onSelect: () => void actions.copyText(`${verseText(d)}\n${d.ref}`) },
+    { label: tr('Add as slide'), onSelect: () => void actions.addSlide(verseText(d), d.ref, d.verses) },
+    { label: tr('Open in Bible tab'), onSelect: () => void actions.openInBibleTab(d.ref, d.verses[0]?.verse) },
+    { label: tr('Copy text'), onSelect: () => void actions.copyText(`${verseText(d)}\n${refShown(d)}`) },
     ...(d.sourceText
       ? [
           {
-            label: openQuotes.has(d.id) ? 'Hide what was heard' : 'Show what was heard',
+            label: openQuotes.has(d.id) ? tr('Hide what was heard') : tr('Show what was heard'),
             checked: openQuotes.has(d.id),
             onSelect: () =>
               setOpenQuotes((was) => {
@@ -266,26 +269,26 @@ export const DetectedPanel: React.FC = () => {
                 return next
               })
           },
-          { label: 'Copy what was heard', onSelect: () => void actions.copyText(d.sourceText ?? '') }
+          { label: tr('Copy what was heard'), onSelect: () => void actions.copyText(d.sourceText ?? '') }
         ]
       : []),
     {
-      label: d.manual ? 'Unstar' : 'Star',
+      label: d.manual ? tr('Unstar') : trx('verb', 'Star'),
       checked: d.starred,
       onSelect: () => unstarOrToggle(d)
     },
     { sep: true },
-    { label: 'Compare translations', onSelect: () => actions.compare(d.ref) },
-    { label: 'Mark as read', disabled: d.read, onSelect: () => markRead(d.id) }
+    { label: tr('Compare translations'), onSelect: () => actions.compare(d.ref) },
+    { label: tr('Mark as read'), disabled: d.read, onSelect: () => markRead(d.id) }
   ]
 
   const noteMenu = (n: AiNote): MenuItemSpec[] => [
-    { label: 'Go live', right: keyLabel('Shift+Enter'), onSelect: () => void actions.goLiveNote(n) },
-    { label: 'Add as slide', onSelect: () => void actions.addNoteSlide(n) },
-    { label: 'Copy text', onSelect: () => void actions.copyText(n.text) },
-    { label: 'Star', checked: n.starred, onSelect: () => starNote(n.id) },
+    { label: tr('Go live'), right: keyLabel('Shift+Enter'), onSelect: () => void actions.goLiveNote(n) },
+    { label: tr('Add as slide'), onSelect: () => void actions.addNoteSlide(n) },
+    { label: tr('Copy text'), onSelect: () => void actions.copyText(n.text) },
+    { label: trx('verb', 'Star'), checked: n.starred, onSelect: () => starNote(n.id) },
     { sep: true },
-    { label: 'Bible & AI settings…', onSelect: () => setSettingsPage('bible', 'AI notes') }
+    { label: tr('Bible & AI settings…'), onSelect: () => setSettingsPage('bible', 'AI notes') }
   ]
 
   /*
@@ -301,7 +304,7 @@ export const DetectedPanel: React.FC = () => {
     markLive(d.id)
     void goLiveVerses(d.verses, d.ref, 'detection')
   })
-  const onAddDetectionSlide = useStableCallback((d: Detection) => void actions.addSlide(verseText(d), d.ref))
+  const onAddDetectionSlide = useStableCallback((d: Detection) => void actions.addSlide(verseText(d), d.ref, d.verses))
   const onOpenDetection = useStableCallback((d: Detection) => void actions.openInBibleTab(d.ref, d.verses[0]?.verse))
   // Not markRead(): the menu's own "Mark as read" item reads d.read from this
   // same row, and marking it here first (before the menu was built from a
@@ -319,26 +322,26 @@ export const DetectedPanel: React.FC = () => {
       <>
         <p className={s.emptyCopy}>
           {detFilter === 'Starred'
-            ? 'Nothing starred yet'
+            ? tr('Nothing starred yet')
             : detFilter === 'AI Notes'
-              ? 'No AI notes yet'
+              ? tr('No AI notes yet')
               : detFilter === 'Verses'
-                ? 'No verses detected yet'
-                : 'Nothing in this session yet'}
+                ? tr('No verses detected yet')
+                : tr('Nothing in this session yet')}
         </p>
         <Button size="md" onClick={() => setDetFilter('All')}>
-          Show all
+          {tr('Show all')}
         </Button>
       </>
     ) : (
       <>
         <p className={s.emptyCopy}>
           {listening
-            ? 'Listening…'
-            : 'Start transcription to detect verses and notes'}
+            ? tr('Listening…')
+            : tr('Start transcription to detect verses and notes')}
         </p>
         <Button size="md" onClick={() => void patchSettings({ bible: { aiNotes: { enabled: !aiNotesOn } } })}>
-          {aiNotesOn ? 'Disable AI notes' : 'Enable AI notes'}
+          {aiNotesOn ? tr('Disable AI notes') : tr('Enable AI notes')}
         </Button>
       </>
     )
@@ -353,8 +356,8 @@ export const DetectedPanel: React.FC = () => {
       onContextMenu={(e) => openAt(e, panelMenu())}
     >
       <div className={s.detHeader}>
-        <span className={s.detTitle} title={unread > 0 ? `${unread} unread` : undefined}>
-          Detected
+        <span className={s.detTitle} title={unread > 0 ? trn(unread, '{n} unread', '{n} unread') : undefined}>
+          {tr('Detected')}
         </span>
         <Segmented<DetFilter>
           size="xs"
@@ -365,8 +368,8 @@ export const DetectedPanel: React.FC = () => {
         <Button
           size="sm"
           icon
-          title="Detected options"
-          aria-label="Detected options"
+          title={tr('Detected options')}
+          aria-label={tr('Detected options')}
           onClick={(e) => openUnder(e, panelMenu())}
         >
           ···
@@ -386,7 +389,7 @@ export const DetectedPanel: React.FC = () => {
             title={autoLiveTitle}
             onClick={() => setAutoLive(!autoLive)}
           >
-            Auto live
+            {tr('Auto live')}
           </button>
           {/*
             How sure a paraphrase must be before it goes out on its own.
@@ -395,11 +398,11 @@ export const DetectedPanel: React.FC = () => {
             wrong ones came from. High keeps the congregation safe rather than
             catching more matches — the rest wait in the panel.
           */}
-          <label className={s.numField} title="Minimum confidence for paraphrases">
+          <label className={s.numField} title={tr('Minimum confidence for paraphrases')}>
             <PercentField
               value={autoLivePct}
               disabled={!autoLive}
-              aria-label="Auto live confidence for paraphrases, percent"
+              aria-label={tr('Auto live confidence for paraphrases, percent')}
               onCommit={(v) => void patchSettings({ bible: { general: { autoLiveThreshold: v } } })}
             />
             <span>%</span>
@@ -410,24 +413,24 @@ export const DetectedPanel: React.FC = () => {
           <Toggle
             checked={paraphraseOn}
             onChange={(next) => void patchSettings({ bible: { paraphrase: { enabled: next } } })}
-            title="Detect paraphrased scripture"
+            title={tr('Detect paraphrased scripture')}
           />
           <button
             type="button"
             className={s.togLabel}
-            title="Detect paraphrased scripture"
+            title={tr('Detect paraphrased scripture')}
             onClick={() => void patchSettings({ bible: { paraphrase: { enabled: !paraphraseOn } } })}
           >
-            Paraphrase
+            {tr('Paraphrase')}
           </button>
           {/*
             No "Offline results" chip here: paraphrase detection always runs
             on this computer, so there is nothing for it to fall back from.
           */}
-          <label className={s.numField} title="Minimum match score">
+          <label className={s.numField} title={tr('Minimum match score')}>
             <PercentField
               value={paraPct}
-              aria-label="Paraphrase match threshold, percent"
+              aria-label={tr('Paraphrase match threshold, percent')}
               onCommit={(v) => void patchSettings({ bible: { paraphrase: { threshold: v } } })}
             />
             %
@@ -438,24 +441,24 @@ export const DetectedPanel: React.FC = () => {
           <Toggle
             checked={aiNotesOn}
             onChange={(next) => void patchSettings({ bible: { aiNotes: { enabled: next } } })}
-            title="Take AI notes while transcribing"
+            title={tr('Take AI notes while transcribing')}
           />
           <button
             type="button"
             className={s.togLabel}
-            title="Take AI notes while transcribing"
+            title={tr('Take AI notes while transcribing')}
             onClick={() => void patchSettings({ bible: { aiNotes: { enabled: !aiNotesOn } } })}
           >
-            AI notes
+            {tr('AI notes')}
           </button>
           {noNoteWriter && (
             <button
               type="button"
               className={s.fallbackChip}
-              title="Set up an AI provider"
+              title={tr('Set up an AI provider')}
               onClick={() => setSettingsPage('ai')}
             >
-              Needs an AI provider
+              {tr('Needs an AI provider')}
             </button>
           )}
         </div>
@@ -506,12 +509,12 @@ export const DetectedPanel: React.FC = () => {
 
       <ConfirmDialog
         open={confirmClear}
-        title="Clear detected verses and notes?"
-        confirmLabel="Clear"
+        title={tr('Clear detected verses and notes?')}
+        confirmLabel={tr('Clear')}
         danger
         onConfirm={() => {
           useStore.setState({ detections: [], aiNotes: [] })
-          push('info', 'Detected feed cleared.')
+          push('info', tr('Detected feed cleared.'))
         }}
         onClose={() => setConfirmClear(false)}
       />
@@ -520,6 +523,7 @@ export const DetectedPanel: React.FC = () => {
   )
 }
 
+const refShown = (d: Pick<Detection, 'ref' | 'verses'>): string => shownRef(d.ref, d.verses)
 const verseText = (d: Detection): string => d.verses.map((v) => v.text).join(' ')
 
 /* ------------------------------------------------------------- rows */
@@ -561,7 +565,13 @@ const DetectionRow = React.memo(function DetectionRow({
   return (
     <div
       className={cx(s.detRow, selected && s.detRowOn, live && s.detRowLive)}
-      title={`${d.ref} · ${d.manual ? 'starred from a search' : d.kind === 'paraphrase' ? 'paraphrase' : 'direct quote'} · click to go live`}
+      title={
+        d.manual
+          ? tr('{reference} · starred from a search · click to go live', { reference: refShown(d) })
+          : d.kind === 'paraphrase'
+            ? tr('{reference} · paraphrase · click to go live', { reference: refShown(d) })
+            : tr('{reference} · direct quote · click to go live', { reference: refShown(d) })
+      }
       // Focusable, so the click that selects a row also brings Shift+Enter here.
       tabIndex={0}
       data-row-id={d.id}
@@ -582,36 +592,36 @@ const DetectionRow = React.memo(function DetectionRow({
     >
       <span className={s.detRule} style={{ background: color }} aria-hidden />
       <div className={s.detHead}>
-        {!d.read && <span className={s.detUnread} style={{ background: color }} title="Unread" />}
-        <span className={s.detRef}>{d.ref}</span>
+        {!d.read && <span className={s.detUnread} style={{ background: color }} title={tr('Unread')} />}
+        <span className={s.detRef}>{refShown(d)}</span>
         {/*
           The version its words are in: the one in use when it was heard. A
           service moves between versions, and a card from before a switch reads
           in the old one (8 Oct).
         */}
         {d.verses[0]?.translation && (
-          <span className={s.detVersion} title="Bible version" data-det-version="">
+          <span className={s.detVersion} title={tr('Bible version')} data-det-version="">
             {d.verses[0].translation}
           </span>
         )}
         {d.manual ? (
-          <span className={s.detConf} title="Starred from a search">
-            starred
+          <span className={s.detConf} title={tr('Starred from a search')}>
+            {tr('starred')}
           </span>
         ) : (
-          <span className={s.detConf} title={`${d.kind === 'paraphrase' ? 'Paraphrase' : 'Direct'} match confidence`}>
+          <span className={s.detConf} title={d.kind === 'paraphrase' ? tr('Paraphrase match confidence') : tr('Direct match confidence')}>
             {Math.round(d.confidence)}%
           </span>
         )}
-        {d.wentLive && <span className={s.detSent} title="Sent live">sent</span>}
+        {d.wentLive && <span className={s.detSent} title={tr('Sent live')}>{tr('sent')}</span>}
         {d.chapterOpening && !d.wentLive && (
-          <span className={s.detHeld} title="Chapter only, not sent automatically">
-            {HELD_BACK}
+          <span className={s.detHeld} title={tr('Chapter only, not sent automatically')}>
+            {heldBackLabel()}
           </span>
         )}
         {d.outsidePassage && !d.chapterOpening && !d.wentLive && (
-          <span className={s.detHeld} title="Quoted in passing, not sent automatically">
-            {HELD_BACK}
+          <span className={s.detHeld} title={tr('Quoted in passing, not sent automatically')}>
+            {heldBackLabel()}
           </span>
         )}
         <span style={{ flex: 1 }} />
@@ -619,8 +629,8 @@ const DetectionRow = React.memo(function DetectionRow({
         <button
           type="button"
           className={cx(s.starBtn, d.starred && s.starOn)}
-          title={d.starred ? 'Unstar' : 'Star'}
-          aria-label={d.starred ? `Unstar ${d.ref}` : `Star ${d.ref}`}
+          title={d.starred ? tr('Unstar') : trx('verb', 'Star')}
+          aria-label={d.starred ? tr('Unstar {name}', { name: refShown(d) }) : tr('Star {name}', { name: refShown(d) })}
           aria-pressed={d.starred}
           onClick={(e) => {
             e.stopPropagation()
@@ -632,9 +642,9 @@ const DetectionRow = React.memo(function DetectionRow({
       </div>
 
       {d.verses.length > 0 ? (
-        <p className={s.detText}>{d.verses.map((v) => v.text).join(' ')}</p>
+        <p className={s.detText} lang={textLanguage(verseText(d))}>{verseText(d)}</p>
       ) : (
-        <p className={s.detSource}>No verse text in the current translation.</p>
+        <p className={s.detSource}>{tr('No verse text in the current translation.')}</p>
       )}
       {/*
         The words that were heard, which are context rather than content.
@@ -657,7 +667,7 @@ const DetectionRow = React.memo(function DetectionRow({
           }}
           onDoubleClick={(e) => e.stopPropagation()}
         >
-          Go live
+          {tr('Go live')}
         </Button>
         <Button
           size="xs"
@@ -666,18 +676,18 @@ const DetectionRow = React.memo(function DetectionRow({
             onAddSlide(d)
           }}
         >
-          Add as slide
+          {tr('Add as slide')}
         </Button>
         <Button
           size="xs"
           variant="ghost"
-          title="Open in Bible tab"
+          title={tr('Open in Bible tab')}
           onClick={(e) => {
             e.stopPropagation()
             onOpen(d)
           }}
         >
-          Open
+          {trx('verb', 'Open')}
         </Button>
       </div>
     </div>
@@ -710,7 +720,7 @@ const NoteRow = React.memo(function NoteRow({
   return (
     <div
       className={cx(s.detRow, selected && s.detRowOn, live && s.detRowLive)}
-      title="AI note · click to go live"
+      title={tr('AI note · click to go live')}
       tabIndex={0}
       data-row-id={note.id}
       aria-current={selected ? 'true' : undefined}
@@ -733,8 +743,8 @@ const NoteRow = React.memo(function NoteRow({
           is there to be read; this only has to name the state.
         */}
         {heldBack(note) && (
-          <span className={s.detHeld} title="Not sent live automatically">
-            {HELD_BACK}
+          <span className={s.detHeld} title={tr('Not sent live automatically')}>
+            {heldBackLabel()}
           </span>
         )}
         <span style={{ flex: 1 }} />
@@ -742,8 +752,8 @@ const NoteRow = React.memo(function NoteRow({
         <button
           type="button"
           className={cx(s.starBtn, note.starred && s.starOn)}
-          title={note.starred ? 'Unstar' : 'Star'}
-          aria-label={note.starred ? 'Unstar this note' : 'Star this note'}
+          title={note.starred ? tr('Unstar') : trx('verb', 'Star')}
+          aria-label={note.starred ? tr('Unstar this note') : tr('Star this note')}
           aria-pressed={note.starred}
           onClick={(e) => {
             e.stopPropagation()
@@ -753,7 +763,7 @@ const NoteRow = React.memo(function NoteRow({
           {note.starred ? '★' : '☆'}
         </button>
       </div>
-      <p className={s.detText}>{note.text}</p>
+      <p className={s.detText} lang={textLanguage(note.text)}>{note.text}</p>
       <div className={s.detActions}>
         <Button
           variant="golive"
@@ -763,7 +773,7 @@ const NoteRow = React.memo(function NoteRow({
           }}
           onDoubleClick={(e) => e.stopPropagation()}
         >
-          Go live
+          {tr('Go live')}
         </Button>
         <Button
           size="xs"
@@ -772,7 +782,7 @@ const NoteRow = React.memo(function NoteRow({
             onAddSlide(note)
           }}
         >
-          Add as slide
+          {tr('Add as slide')}
         </Button>
       </div>
     </div>

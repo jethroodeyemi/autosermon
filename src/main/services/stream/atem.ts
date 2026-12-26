@@ -14,6 +14,7 @@
  * tests can stand a pretend switcher in its place (atem-fake.ts) — there is
  * no ATEM emulator worth the name.
  */
+import { tr, trn } from '../../../shared/i18n'
 import type { Atem, AtemState } from 'atem-connection'
 import * as Enums from 'atem-connection/dist/enums'
 import { CameraControlCommand } from 'atem-connection/dist/commands/CameraControlCommand'
@@ -168,7 +169,17 @@ const CLASSIC_MIX: Record<AudioMix, Enums.AudioMixOption> = {
 
 const isNumber = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v)
 const clamp = (n: number, lo: number, hi: number): number => Math.min(hi, Math.max(lo, n))
-const plural = (n: number, what: string): string => `${n} ${what}${n === 1 ? '' : 's'}`
+/** What the switcher has of each part, for a number past the last of them. */
+const HAS = {
+  'upstream key': (n: number) => (n > 0 ? trn(n, 'The switcher has {n} upstream key.', 'The switcher has {n} upstream keys.') : tr('The switcher has no upstream keys.')),
+  'downstream key': (n: number) => (n > 0 ? trn(n, 'The switcher has {n} downstream key.', 'The switcher has {n} downstream keys.') : tr('The switcher has no downstream keys.')),
+  color: (n: number) => (n > 0 ? trn(n, 'The switcher has {n} color.', 'The switcher has {n} colors.') : tr('The switcher has no colors.')),
+  box: (n: number) => (n > 0 ? trn(n, 'The switcher has {n} box.', 'The switcher has {n} boxes.') : tr('The switcher has no boxes.')),
+  output: (n: number) => (n > 0 ? trn(n, 'The switcher has {n} output.', 'The switcher has {n} outputs.') : tr('The switcher has no outputs.')),
+  macro: (n: number) => (n > 0 ? trn(n, 'The switcher has {n} macro.', 'The switcher has {n} macros.') : tr('The switcher has no macros.')),
+  'multiview window': (n: number) => (n > 0 ? trn(n, 'The switcher has {n} multiview window.', 'The switcher has {n} multiview windows.') : tr('The switcher has no multiview windows.')),
+  'media player': (n: number) => (n > 0 ? trn(n, 'The switcher has {n} media player.', 'The switcher has {n} media players.') : tr('The switcher has no media players.'))
+}
 
 /** The fields of `all` that `set` names: a press sends what it changes, not the rest of the key. */
 const only = <T extends object>(all: T, set: object | undefined): Partial<T> =>
@@ -228,8 +239,8 @@ export class AtemController {
   /** Connects to the switcher at this address, leaving any other. The library keeps trying while it does not answer. */
   async connect(address: string): Promise<SwitcherView> {
     const host = address.trim()
-    if (!host) throw new Error('Enter the switcher’s IP address.')
-    if (!/^[\w.:-]{1,253}$/.test(host)) throw new Error('That is not an IP address or host name.')
+    if (!host) throw new Error(tr('Enter the switcher’s IP address.'))
+    if (!/^[\w.:-]{1,253}$/.test(host)) throw new Error(tr('That is not an IP address or host name.'))
     await this.disconnect()
     this.address = host
     this.status = 'connecting'
@@ -249,7 +260,7 @@ export class AtemController {
       if (this.atem !== atem || this.status === 'off') return
       // The library goes on trying: the switcher back on the network picks up where it was.
       this.status = 'lost'
-      this.error = 'Lost the connection to the switcher. Reconnecting…'
+      this.error = tr('Lost the connection to the switcher. Reconnecting…')
       this.cameras.clear()
       this.hooks.log?.(`atem: lost ${host}`)
       this.refresh(true)
@@ -267,7 +278,7 @@ export class AtemController {
     this.refresh(true)
     this.answerTimer = setTimeout(() => {
       if (this.atem !== atem || this.status === 'connected') return
-      this.error = `No switcher answered at ${host}. Check the address and the network connection.`
+      this.error = tr('No switcher answered at {address}. Check the address and the network connection.', { address: host })
       this.refresh(true)
     }, ANSWER_MS)
     await atem.connect(host)
@@ -320,19 +331,19 @@ export class AtemController {
   private need(): { atem: AtemLike; state: AtemState } {
     const atem = this.atem
     const state = atem?.state
-    if (!atem || !state || this.status !== 'connected') throw new Error('No switcher is connected.')
+    if (!atem || !state || this.status !== 'connected') throw new Error(tr('No switcher is connected.'))
     return { atem, state }
   }
 
   private input(state: AtemState, key: StreamSourceKey | null | undefined): number {
     const id = atemInput(key)
-    if (id === null || !state.inputs[id]) throw new Error('That is not a source on the switcher.')
+    if (id === null || !state.inputs[id]) throw new Error(tr('That is not a source on the switcher.'))
     return id
   }
 
-  private index(n: unknown, count: number, what: string): number {
+  private index(n: unknown, count: number, what: keyof typeof HAS): number {
     if (Number.isInteger(n) && (n as number) >= 0 && (n as number) < count) return n as number
-    throw new Error(count > 0 ? `The switcher has ${plural(count, what)}.` : `The switcher has no ${what}s.`)
+    throw new Error(HAS[what](count))
   }
 
   /** One press on the panel. */
@@ -359,7 +370,7 @@ export class AtemController {
       case 'fadeRate':
         return atem.setFadeToBlackRate(frames(c.ms), 0)
       case 'style': {
-        if (!SWITCHER_STYLES.some((s) => s.id === c.style)) throw new Error('That is not a transition the switcher has.')
+        if (!SWITCHER_STYLES.some((s) => s.id === c.style)) throw new Error(tr('That is not a transition the switcher has.'))
         if (c.pattern) await atem.setWipeTransitionSettings(wipeProps({ pattern: wipeWith(now.transition.wipe, { pattern: c.pattern }).pattern }), 0)
         if (c.move) await this.dve({ move: c.move }, now, atem)
         return atem.setTransitionStyle({ nextStyle: STYLE_ENUM[c.style] }, 0)
@@ -401,7 +412,7 @@ export class AtemController {
         return this.dve(c.set, now, atem)
       case 'sting': {
         const was = now.transition.sting
-        if (!was) throw new Error('This switcher has no stinger transition.')
+        if (!was) throw new Error(tr('This switcher has no stinger transition.'))
         const set = stingWith(was, c.set)
         return atem.setStingerTransitionSettings(
           {
@@ -420,7 +431,7 @@ export class AtemController {
       case 'pip': {
         keyOf(0)
         const place = c.position ? PIP_POSITIONS.find((p) => p.id === c.position)?.place : undefined
-        if (c.position && !place) throw new Error('That is not a place for the picture.')
+        if (c.position && !place) throw new Error(tr('That is not a place for the picture.'))
         await this.key(0, { ...(now.keys[0].type === 'dve' ? {} : { type: 'dve' as const }), ...(place ? { dve: place } : {}) }, now)
         if (typeof c.on === 'boolean') await atem.setUpstreamKeyerOnAir(c.on, 0, 0)
         return
@@ -482,13 +493,13 @@ export class AtemController {
         if (!isNumber(c.gainDb)) return
         if (state.fairlight) return atem.setFairlightAudioMixerMasterProps({ faderGain: fairlightGain(c.gainDb) })
         if (state.audio) return atem.setClassicAudioMixerMasterProps({ gain: Math.min(6, c.gainDb) })
-        throw new Error('This switcher has no audio mixer.')
+        throw new Error(tr('This switcher has no audio mixer.'))
       case 'headphones':
         return this.headphones(c, now, state, atem)
       case 'camera': {
         const input = this.input(state, c.source)
         const m = cameraMessage(this.cameras.of(input), c)
-        if (!m) throw new Error('This camera has no such control.')
+        if (!m) throw new Error(tr('This camera has no such control.'))
         return this.camera(input, m, atem)
       }
       case 'cameraReset':
@@ -496,7 +507,7 @@ export class AtemController {
       case 'out':
         return atem.setAuxSource(this.input(state, c.source), this.index(Number(c.out), now.outs.length, 'output'))
       case 'macro': {
-        if (!now.macros.some((m) => m.id === c.id)) throw new Error('The switcher has no such macro.')
+        if (!now.macros.some((m) => m.id === c.id)) throw new Error(tr('The switcher has no such macro.'))
         return atem.macroRun(Number(c.id))
       }
       case 'macroStop':
@@ -508,13 +519,13 @@ export class AtemController {
       case 'macroRecordStop':
         return atem.macroStopRecord()
       case 'streaming':
-        if (!state.streaming) throw new Error('This switcher does not stream.')
+        if (!state.streaming) throw new Error(tr('This switcher does not stream.'))
         return c.on ? atem.startStreaming() : atem.stopStreaming()
       case 'recording':
-        if (!state.recording) throw new Error('This switcher does not record.')
+        if (!state.recording) throw new Error(tr('This switcher does not record.'))
         return c.on ? atem.startRecording() : atem.stopRecording()
       case 'recordingSettings':
-        if (!state.recording) throw new Error('This switcher does not record.')
+        if (!state.recording) throw new Error(tr('This switcher does not record.'))
         if (typeof c.name === 'string' && c.name.trim()) await atem.setRecordingSettings({ filename: c.name.trim().slice(0, 100) })
         if (typeof c.iso === 'boolean') await atem.setEnableISORecording(c.iso)
         if (c.switchDisk) await atem.switchRecordingDisk()
@@ -522,13 +533,13 @@ export class AtemController {
       case 'multiviewWindow':
         return atem.setMultiViewerWindowSource(this.input(state, c.source), 0, this.index(c.window, now.multiview?.windowCount ?? 0, 'multiview window'))
       default:
-        throw new Error('The switcher has no such control.')
+        throw new Error(tr('The switcher has no such control.'))
     }
   }
 
   private async dve(set: Extract<SwitcherCommand, { kind: 'dve' }>['set'], now: SwitcherView, atem: AtemLike): Promise<void> {
     const was = now.transition.dve
-    if (!was) throw new Error('This switcher has no DVE transition.')
+    if (!was) throw new Error(tr('This switcher has no DVE transition.'))
     const next = dveWith(was, set)
     return atem.setDVETransitionSettings(
       {
@@ -555,7 +566,7 @@ export class AtemController {
     const { atem, state } = this.need()
     const next = keyWith(now.keys[i], { ...set, fill: undefined, key: undefined })
     if (set.type) {
-      if (set.type === 'dve' && now.transition.dve === null) throw new Error('This switcher has no DVE.')
+      if (set.type === 'dve' && now.transition.dve === null) throw new Error(tr('This switcher has no DVE.'))
       await atem.setUpstreamKeyerType({ mixEffectKeyType: KEY_TYPE_ENUM[next.type] }, 0, i)
     }
     if (set.fill) await this.fill(state, set.fill, set.key, (n) => atem.setUpstreamKeyerFillSource(n, 0, i), (n) => atem.setUpstreamKeyerCutSource(n, 0, i))
@@ -609,7 +620,7 @@ export class AtemController {
   }
 
   private superSource(now: SwitcherView): NonNullable<SwitcherView['super']> {
-    if (!now.super) throw new Error('This switcher has no super source.')
+    if (!now.super) throw new Error(tr('This switcher has no super source.'))
     return now.super
   }
 
@@ -627,7 +638,7 @@ export class AtemController {
     const i = this.index(c.player, now.players.length, 'media player')
     if (typeof c.media === 'string') {
       const slot = now.pool?.some((p) => p.id === c.media) ? poolSlot(c.media) : null
-      if (!slot) throw new Error('That is not in the switcher’s media pool.')
+      if (!slot) throw new Error(tr('That is not in the switcher’s media pool.'))
       await atem.setMediaPlayerSource(
         slot.clip ? { sourceType: Enums.MediaSourceType.Clip, clipIndex: slot.index } : { sourceType: Enums.MediaSourceType.Still, stillIndex: slot.index },
         i
@@ -640,13 +651,13 @@ export class AtemController {
 
   private async audio(c: Extract<SwitcherCommand, { kind: 'audio' }>, now: SwitcherView, state: AtemState, atem: AtemLike): Promise<void> {
     const channel = now.audio?.channels.find((x) => x.id === c.channel)
-    if (!now.audio) throw new Error('This switcher has no audio mixer.')
-    if (!channel) throw new Error('That is not a sound on the switcher.')
+    if (!now.audio) throw new Error(tr('This switcher has no audio mixer.'))
+    if (!channel) throw new Error(tr('That is not a sound on the switcher.'))
     const set = channelWith({ mix: channel.mix, gainDb: channel.gainDb, delayMs: channel.delayMs ?? 0 }, c)
     const input = Number(channel.id)
     if (state.fairlight) {
       const [source, s] = fairlightSource(state, input) ?? []
-      if (source === undefined) throw new Error('That is not a sound on the switcher.')
+      if (source === undefined) throw new Error(tr('That is not a sound on the switcher.'))
       const most = s?.properties?.maxFramesDelay ?? 0
       return atem.setFairlightAudioMixerSourceProps(input, source, {
         ...(c.mix !== undefined ? { mixOption: FAIRLIGHT_MIX[set.mix] } : {}),
@@ -661,7 +672,7 @@ export class AtemController {
   }
 
   private async headphones(c: Extract<SwitcherCommand, { kind: 'headphones' }>, now: SwitcherView, state: AtemState, atem: AtemLike): Promise<void> {
-    if (!now.audio?.headphones) throw new Error('This switcher has no headphones to set.')
+    if (!now.audio?.headphones) throw new Error(tr('This switcher has no headphones to set.'))
     const gain = isNumber(c.gainDb) ? c.gainDb : undefined
     const on = typeof c.on === 'boolean' ? c.on : undefined
     if (state.fairlight) {
@@ -693,7 +704,7 @@ export class AtemController {
     const count = state.info.mediaPool?.stillCount ?? pool.length
     const same = pool.findIndex((s) => s?.isUsed && s.fileName === name)
     const slot = same >= 0 ? same : Array.from({ length: count }, (_, i) => i).find((i) => !pool[i]?.isUsed)
-    if (slot === undefined) throw new Error('The switcher’s media pool is full.')
+    if (slot === undefined) throw new Error(tr('The switcher’s media pool is full.'))
     await atem.uploadStill(slot, rgba, name, '')
     if (player !== undefined) await atem.setMediaPlayerSource({ sourceType: Enums.MediaSourceType.Still, stillIndex: slot }, player)
   }
@@ -708,7 +719,7 @@ export class AtemController {
   /** Points the switcher's own streaming at a service and key (Mini Pro and up). */
   async setStreamingService(url: string, key: string, name: string): Promise<void> {
     const { atem, state } = this.need()
-    if (!state.streaming) throw new Error('This switcher does not stream. Send the stream from this computer instead.')
+    if (!state.streaming) throw new Error(tr('This switcher does not stream. Send the stream from this computer instead.'))
     await atem.setStreamingService({ serviceName: name, url, key })
   }
 

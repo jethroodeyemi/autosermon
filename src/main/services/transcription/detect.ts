@@ -8,9 +8,11 @@
  * semantically. Tier 2 always runs off the hot path and is abandoned as soon as
  * a newer line arrives, so it can never delay a direct hit.
  */
+import { isCommonWord, isLatin, isNumberWord, isUnspaced, letters, lettersAndDigits, otherScriptWord, paired, pulpitWords, spaced } from '../../../shared/words'
 import { makeId } from '../../../shared/defaults'
 import { booksHeardAs, repairHeardBooks } from './books-heard'
-import { AMBIGUOUS_ALIASES, BOOKS, bookByIndex, bookNamePattern, findBook, normaliseBookKey, verseCount } from '../bible/books'
+import { AMBIGUOUS_ALIASES, BOOKS, bookByIndex, bookNamePattern, findBook, isEverydayWord, normaliseBookKey, verseCount } from '../bible/books'
+import { COUNTED_NEXT } from '../bible/parser'
 import type { ServiceContext } from '../../context'
 import type { Detection, Verse, VerseRef } from '../../../shared/types'
 
@@ -200,7 +202,7 @@ const BOOK_WORDS = new Set([
 const namesAnyBook = (words: string): boolean =>
   words
     .toLowerCase()
-    .split(/[^a-z]+/)
+    .split(/[^\p{L}\p{M}]+/u)
     .some((word) => BOOK_WORDS.has(word) || (word.length >= 3 && findBook(word) !== undefined))
 
 /**
@@ -231,6 +233,9 @@ const SPOKEN_NUMBER_WORDS: readonly string[] = [
 ]
 const JOIN_WORDS = new Set(['and', 'through', 'thru', 'to', 'until'])
 
+/** Anything that is no part of a word, in any alphabet: `\\W` is every letter of Russian, Korean and Chinese. */
+const APART = String.raw`[^\p{L}\p{M}\p{N}_]`
+
 /** A number as the comparison stems it: "nineteen", "twenties", "fourscore", "40". */
 const NUMBER_WORD =
   /^(?:\d+|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety|hundred|thousand|score|fourscore|threescore|twenti|thirti|forti|fifti|sixti|seventi|eighti|nineti)$/
@@ -247,7 +252,9 @@ const tokenize = (text: string): Token[] => {
     if (!raw) continue
     // Hyphenated compounds ("twenty-three") are two number words.
     for (const piece of raw.split('-').filter(Boolean)) {
-      const match = /^([^\w]*)([\w'’]*)(.*)$/.exec(piece)
+      // A word in any alphabet: by the letters a to z a Russian one was no word at all, and "él" came out as "lé".
+      // An invisible join is part of it, and keeps its number a word (see countAfterChapter).
+      const match = /^([^\p{L}\p{M}\p{N}_\u2060]*)([\p{L}\p{M}\p{N}_'’\u2060]*)(.*)$/u.exec(piece)
       if (!match) continue
       const word = match[2] ?? ''
       const tail = `${match[1] ?? ''}${match[3] ?? ''}`
@@ -954,6 +961,8 @@ const repairRefSeparators = (text: string): string =>
       const verse = Number(verseText)
       if (chapter < 1 || chapter > book.chapters) return whole
       if (verse < 1 || verse > verseCount(book.index, chapter)) return whole
+      // "On the job 24/7", and "the numbers 1, 2 and 4".
+      if (/24\s*\/\s*7$/.test(whole) || (!/chapter|verse/i.test(whole) && isEverydayWord(all, offset, name))) return whole
       // A list of chapters: "Revelation chapter 1, 2, 3" (see countsOnFrom).
       if (!/verse/i.test(whole) && countsOnFrom(book, chapter, verse, all.slice(offset + whole.length))) return whole
       return `${name} ${chapter}:${verse}`
@@ -1057,9 +1066,9 @@ const chapterSaidTwice = (text: string): string =>
  */
 const RANGE_PAST_THE_BOOK = /(?<![:\d]\s*)\b((?:[1-3]\s+|first\s+|second\s+|third\s+)?[A-Za-z]{2,}\.?)\s+(\d{1,3})\s*(?:-|–|to)\s*(\d{1,3})\b(?!\s*[:.]\s*\d)/gi
 const rangePastTheBook = (text: string): string =>
-  text.replace(RANGE_PAST_THE_BOOK, (whole: string, name: string, chapterText: string, verseText: string) => {
+  text.replace(RANGE_PAST_THE_BOOK, (whole: string, name: string, chapterText: string, verseText: string, offset: number, all: string) => {
     const book = findBook(name.trim())
-    if (!book || AMBIGUOUS_ALIASES.has(normaliseBookKey(name.trim()))) return whole
+    if (!book || AMBIGUOUS_ALIASES.has(normaliseBookKey(name.trim())) || isEverydayWord(all, offset, name)) return whole
     const chapter = Number(chapterText)
     const verse = Number(verseText)
     if (verse <= book.chapters || !(chapter >= 1 && chapter <= book.chapters)) return whole
@@ -1202,8 +1211,8 @@ const ORDINAL_REF = new RegExp(
  * "And the first verse" too, after "Isaiah the 60th chapter." (8 Dec audit).
  */
 const OPENS_WITH_ORDINAL = new RegExp(
-  String.raw`^[^\w]*(?:and\s+)?(?:the\s+)?(?:${ORDINAL_NUMBER})(?:\s+(?:and|to|through)\s+(?:the\s+)?(?:${ORDINAL_NUMBER}))?\s+(?:verses?|word)\b`,
-  'i'
+  String.raw`^${APART}*(?:and\s+)?(?:the\s+)?(?:${ORDINAL_NUMBER})(?:\s+(?:and|to|through)\s+(?:the\s+)?(?:${ORDINAL_NUMBER}))?\s+(?:verses?|word)\b`,
+  'iu'
 )
 const ordinalValue = (text: string): number => {
   const digits = /^(\d{1,3})/.exec(text)
@@ -1547,8 +1556,38 @@ const ordinalAfterChapter = (text: string): string =>
     return end > verse && end <= count ? `${name} ${chapter}:${verse}-${end}` : `${name} ${chapter}:${verse}`
   })
 
+/**
+ * "In Acts 2, 3,000 people were saved" is Acts 2, and "in Luke 17, ten lepers
+ * were healed" Luke 17.
+ *
+ * A preacher tells a story by its chapter and goes straight on to how many
+ * there were, and every step below that joins a chapter to the number after it
+ * made that Acts 2:3 and Luke 17:10, sent to the screens (26 Dec). Held apart
+ * with an invisible join, which none of them reads across. A verse said
+ * outright, "Luke 17:10" or "Luke 17 verse 10", has nothing here to match, and
+ * "Psalm twenty three people" is one number and no count.
+ */
+const COUNT_AFTER_CHAPTER = new RegExp(
+  String.raw`\b(${bookNamePattern()})\b[,\s]+(?:chapters?[,\s]+)?(\d{1,3}|${WORD_RUN})([,\s]+)(?=\d|(?:${CARDINAL_WORDS})\b)`,
+  'gi'
+)
+const COUNT_SAID = new RegExp(String.raw`^(${NUMBER_RUN})(?:,(\d{3})(?!\d)|${COUNTED_NEXT}|[ \t]+of (?:them|us|you|those|these)\b)`, 'i')
+const countAfterChapter = (text: string): string =>
+  text.replace(COUNT_AFTER_CHAPTER, (whole: string, name: string, chapterText: string, gap: string, offset: number, all: string) => {
+    const book = findBook(name.trim())
+    const after = all.slice(offset + whole.length)
+    const [, countText, thousands] = COUNT_SAID.exec(after) ?? []
+    if (!book || !countText || countText !== new RegExp(`^${NUMBER_RUN}`, 'i').exec(after)?.[0]) return whole
+    // A capital opens the verse read out: "Luke 21, 26 Men's hearts failing them".
+    if (/^[ \t]+[A-Z]/.test(after.slice(countText.length))) return whole
+    if (!gap.includes(',') && !/\d/.test(chapterText) && spokenNumbers(`${chapterText} ${countText}`).length < 2) return whole
+    // "Psalm 119, 97,105" is two verses of it.
+    if (thousands && Number(thousands) >= 1 && Number(thousands) <= verseCount(book.index, spokenNumber(chapterText))) return whole
+    return `${whole}\u2060`
+  })
+
 export const normaliseForDetection = (text: string, provisional = false): string => {
-  let said = ordinalRefs(numberedOrdinal(text))
+  let said = ordinalRefs(numberedOrdinal(countAfterChapter(text)))
   said = possessiveBook(said)
   said = bookCommaChapter(said)
   said = spokenRefInWords(said, provisional)
@@ -1636,7 +1675,15 @@ const STOPWORDS = new Set([
   'unto','thee','thou','thy','ye','hath','doth','saith','also','into','upon','out','up','down','one','than','said'
 ])
 
+/** A word in the letters a to z, whatever quotation marks and dashes it is written with. */
+const ASCII_WORD = /^[\x00-\x7f\u2010-\u2027]*$/
+
 const stem = (word: string): string => {
+  if (!ASCII_WORD.test(word)) {
+    const own = letters(word)
+    if (!isLatin(own)) return own
+    word = own
+  }
   const w = word.toLowerCase().replace(/[^a-z']/g, '')
   if (w.length > 4 && w.endsWith('ing')) return w.slice(0, -3)
   if (w.length > 4 && w.endsWith('ed')) return w.slice(0, -2)
@@ -1658,6 +1705,9 @@ const stem = (word: string): string => {
  */
 export const comparable = (raw: string): string => {
   let word = stem(raw)
+  if (isCommonWord(word) || isNumberWord(word)) return ''
+  const other = otherScriptWord(word)
+  if (other !== null) return isCommonWord(other) ? '' : other
   if (word.length <= 2 || STOPWORDS.has(word)) return ''
   /*
    * Nor a number. In preaching they are ages, counts and dates, and the verses
@@ -1674,7 +1724,7 @@ export const comparable = (raw: string): string => {
 
 const contentTokens = (text: string): Set<string> => {
   const out = new Set<string>()
-  for (const raw of text.split(/\s+/)) {
+  for (const raw of paired(spaced(text).split(/\s+/))) {
     const word = comparable(raw)
     if (word) out.add(word)
   }
@@ -1745,14 +1795,30 @@ const TELLING_WORDS = 2
  * God said, Let ye be light" on s12, and "God said, let Fear belight" on s16,
  * where "God said let" is the run.
  */
+/** The same words in the language the service is in, folded as `comparable` folds them. */
+let pulpitFrom: ReadonlySet<string> | null = null
+let servicePulpit: ReadonlySet<string> = new Set()
+const inServicePulpit = (word: string): boolean => {
+  const now = pulpitWords()
+  if (now !== pulpitFrom) {
+    pulpitFrom = now
+    servicePulpit = new Set([...now].map(comparable).filter(Boolean))
+  }
+  return servicePulpit.has(word)
+}
+const isPulpitWord = (word: string): boolean => PULPIT_WORDS.has(word) || inServicePulpit(word)
+/** Characters to a word, in Chinese and Japanese. */
+const perWord = (text: string): number => (isUnspaced(text) ? 2 : 1)
+/** Pairs of characters to a word that says something: a Chinese name is two or three of them; Japanese has kana between, and about one. */
+const pairsPerWord = (text: string): number => (isUnspaced(text) && !/\p{Script=Hiragana}/u.test(text) ? 2 : 1)
 const FORMULA_WORDS = new Set(['let'].map(comparable))
 const FORMULA_RUN = 3
 const tells = (chunk: string, verseText: string): boolean => {
   const verse = contentTokens(verseText)
   const telling = new Set<string>()
-  for (const token of contentTokens(chunk)) if (verse.has(token) && !PULPIT_WORDS.has(token)) telling.add(token)
+  for (const token of contentTokens(chunk)) if (verse.has(token) && !isPulpitWord(token)) telling.add(token)
   const own = [...telling].filter((token) => !FORMULA_WORDS.has(token)).length
-  if (own >= TELLING_WORDS) return true
+  if (own >= TELLING_WORDS * pairsPerWord(chunk)) return true
   if (own === 1 && telling.size > own) return quotedRun(chunk, verseText, telling) >= FORMULA_RUN
   return telling.size === 1 && quotedRun(chunk, verseText, telling) >= QUOTED_RUN
 }
@@ -1769,11 +1835,9 @@ const SPOKEN_FORM: Record<string, string> = {
   thy: 'your', thine: 'your', thee: 'you', thou: 'you', ye: 'you', hath: 'has', doth: 'does', art: 'are', shalt: 'shall', saith: 'says', unto: 'to'
 }
 /** Every word, small ones too, folded as `comparable` folds the ones it keeps, with the word as `comparable` reads it. */
+const NOT_A_WORD = /[^\p{L}\p{M}']+/u
 const runWords = (text: string): Array<{ word: string; content: string }> =>
-  text
-    .toLowerCase()
-    .split(/[^a-z']+/)
-    .filter(Boolean)
+  paired(spaced(text).toLowerCase().split(NOT_A_WORD).filter(Boolean))
     .map((raw) => {
       let word = stem(SPOKEN_FORM[raw] ?? raw)
       if (word.length > 5 && (word.endsWith('eth') || word.endsWith('est'))) word = word.slice(0, -3)
@@ -1835,7 +1899,7 @@ const QUOTED_SCORE = 90
 const quotedScore = (chunk: string, verseText: string): number => {
   const verse = contentTokens(verseText)
   const telling = new Set<string>()
-  for (const token of contentTokens(chunk)) if (verse.has(token) && !PULPIT_WORDS.has(token)) telling.add(token)
+  for (const token of contentTokens(chunk)) if (verse.has(token) && !isPulpitWord(token)) telling.add(token)
   if (telling.size < QUOTED_TELLING) return 0
   const said = runWords(chunk)
   const written = runWords(verseText)
@@ -1897,14 +1961,13 @@ export const overlapScore = (chunk: string, verseText: string): number => {
    * arrived in the verse's order. "same yesterday" is a quotation; "every" and
    * "mountain" landing in the same paragraph is not.
    */
-  if (shared < 3 && !sharesPhrase(chunk, verseText)) return 0
+  if (shared < 3 * pairsPerWord(chunk) && (isUnspaced(chunk) || !sharesPhrase(chunk, verseText))) return 0
   return ratio
 }
 
 /** Content words in the order they were said, for the phrase test above. */
 const contentSequence = (text: string): string[] =>
-  text
-    .split(/\s+/)
+  paired(spaced(text).split(/\s+/))
     .map(comparable)
     .filter(Boolean)
 
@@ -1979,8 +2042,11 @@ const PRIOR_LINES = 3
  * next line superseded it.
  */
 export const quoteChunks = (words: string[], from = 0): string[] => {
-  const sizes = [...QUOTE_WINDOWS].sort((a, b) => b - a)
-  if (words.length < QUOTE_MIN_WORDS) return []
+  // Characters, in Chinese and Japanese: about two to a word.
+  const each = perWord(words.join(' '))
+  const least = QUOTE_MIN_WORDS * each
+  const sizes = QUOTE_WINDOWS.map((size) => size * each).sort((a, b) => b - a)
+  if (words.length < least) return []
   /*
    * Citations are taken out of the whole window and of the lines before it
    * separately, so the two word counts can disagree. Clamped here rather than
@@ -1990,7 +2056,7 @@ export const quoteChunks = (words: string[], from = 0): string[] => {
   const newest = Math.min(Math.max(0, from), Math.max(0, words.length - 1))
   const out = new Set<string>()
   for (const size of sizes) {
-    for (const [start, end] of chunkRanges(words.length, QUOTE_MIN_WORDS, size)) {
+    for (const [start, end] of chunkRanges(words.length, least, size)) {
       if (end <= newest) continue
       out.add(words.slice(start, end).join(' '))
     }
@@ -2091,8 +2157,11 @@ export interface Detector {
    * `quiet` is how many seconds of audio the recogniser had heard after the
    * newest word began, where it says: a number the words end on with enough
    * quiet after it is whole, and goes up without waiting for the next update.
+   *
+   * `becomes` is what the number they end on may still become, in a service
+   * in another language, where it is said (mayBecome in bible/spoken.ts).
    */
-  onProvisionalLine: (text: string, heardAt?: number, quiet?: number) => void
+  onProvisionalLine: (text: string, heardAt?: number, quiet?: number, becomes?: number | null) => void
   /** On-demand run over arbitrary text; emits nothing. */
   detectNow: (text: string) => Promise<Detection[]>
   /**
@@ -2201,8 +2270,9 @@ const TAIL_MATCH_MIN = 8
  * "verse 2. Verse two or three" is the speaker repeating it, not the front of
  * another number (verse audit, 9 Dec: Psalm 125:2 waited four seconds for it).
  */
+const NUMBER_AND_WORD = new RegExp(String.raw`^${APART}*(?:(?:verses?|versus)${APART}+)?(\d{1,3})\b${APART}*([\p{L}\p{M}]+)`, 'iu')
 const saysAgain = (rest: string, held: Detection[]): boolean => {
-  const said = /^[^\w]*(?:(?:verses?|versus)\W+)?(\d{1,3})\b[^\w]*([A-Za-z]+)/i.exec(normaliseNumberWords(rest))
+  const said = NUMBER_AND_WORD.exec(normaliseNumberWords(rest))
   if (!said || new RegExp(String.raw`^(?:${CARDINAL_WORDS}|hundred)$`, 'i').test(said[2] ?? '')) return false
   return held.some((d) => d.verses[d.verses.length - 1]?.verse === Number(said[1]))
 }
@@ -2211,10 +2281,11 @@ const saysAgain = (rest: string, held: Detection[]): boolean => {
  * "verse 7." both end on 7), from their `last` words: spelled out, a number is
  * read as one only near the word verse ("verse one to two").
  */
+const NUMBER_AT_END = new RegExp(String.raw`(\d{1,3})${APART}*$`, 'u')
 const endNumber = (words: string, last = 3): string | undefined =>
-  /(\d{1,3})[^\w]*$/.exec(normaliseNumberWords(words.split(/\s+/).filter(Boolean).slice(-last).join(' ')))?.[1]
+  NUMBER_AT_END.exec(normaliseNumberWords(words.split(/\s+/).filter(Boolean).slice(-last).join(' ')))?.[1]
 /** Words that open with a number, said as words or digits, after "verse" or "and" or not. */
-const STARTS_WITH_NUMBER = new RegExp(String.raw`^[^\w]*(?:(?:and|to|from|yes)\W+)*(?:(?:verses?|versus)\W+)?(?:\d{1,3}|${CARDINAL_WORDS})\b`, 'i')
+const STARTS_WITH_NUMBER = new RegExp(String.raw`^${APART}*(?:(?:and|to|from|yes)${APART}+)*(?:(?:verses?|versus)${APART}+)?(?:\d{1,3}|${CARDINAL_WORDS})\b`, 'iu')
 
 /**
  * A verse named on its own, with the end of its range if one is given: "verse
@@ -2292,7 +2363,7 @@ const RANGE_END_WORDS = new Set(['to', 'through', 'thru', 'till', 'until'])
 const endsCitedRange = (before: string): boolean => {
   const words = before
     .split(/\s+/)
-    .map((w) => w.toLowerCase().replace(/[^a-z0-9]/g, ''))
+    .map(lettersAndDigits)
     .filter(Boolean)
   let k = words.length - 1
   if (!RANGE_END_WORDS.has(words[k] ?? '')) return false
@@ -2358,6 +2429,9 @@ const preferVerses = (found: Detection[]): Detection[] => {
  * also opens with a number and is not: a number followed by a word is a
  * sentence, a number followed by punctuation or another number is a verse.
  */
+const BARE_NUMBER = new RegExp(String.raw`^${APART}*(?:(verse|verses|vs|v|chapter|ch)\b\.?\s*)?(\d{1,3})\b(.*)$`, 'iu')
+/** One character is a word in Chinese, Japanese and Korean: "3번" is three times. */
+const COUNTS = /^(?:[\p{L}\p{M}]{2,}|[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}])/u
 const opensWithBareNumber = (line: string): boolean => {
   // Numbers are spoken, so "verse one" reaches here as words. The same
   // normalisation the parser uses turns them back into digits.
@@ -2369,13 +2443,13 @@ const opensWithBareNumber = (line: string): boolean => {
    * this line is the rest of a reference, so it is allowed to introduce the
    * number rather than disqualify it.
    */
-  const match = /^[^\w]*(?:(verse|verses|vs|v|chapter|ch)\b\.?\s*)?(\d{1,3})\b(.*)$/i.exec(text)
+  const match = BARE_NUMBER.exec(text)
   if (!match) return false
   if (match[1]) return true
   const rest = match[3].trim()
   if (!rest) return true
   // A word straight after the number means it was counting something.
-  return !/^[a-z]{2,}/i.test(rest)
+  return !COUNTS.test(rest)
 }
 
 /**
@@ -2386,7 +2460,7 @@ const opensWithBareNumber = (line: string): boolean => {
  */
 const endsOnBookName = (line: string): boolean => {
   const words = normaliseNumberWords(line)
-    .replace(/[^\w\s]/g, ' ')
+    .replace(/[^\p{L}\p{M}\p{N}_\s]/gu, ' ')
     .trim()
     .split(/\s+/)
   if (!words.length) return false
@@ -3255,7 +3329,7 @@ export const createDetector = (
     String.raw`\b(?:verses?|versus)\s*,?\s+(\d{1,3})\s*[,.;]?\s*(?:in\s+chapters?|of(?:\s+(?:that|the|this))?(?:\s+same)?(?:\s+chapters?)?)\s+(${NUMBER_RUN})`,
     'i'
   )
-  const CHAPTER_ALONE = /^\W*(?:and\s+)?(?:in\s+)?chapters?\s+(\d{1,3})\b(?!\s*[,.;]?\s*(?:and\s+|in\s+)?(?:verses?|versus)\b)/i
+  const CHAPTER_ALONE = new RegExp(String.raw`^${APART}*(?:and\s+)?(?:in\s+)?chapters?\s+(\d{1,3})\b(?!\s*[,.;]?\s*(?:and\s+|in\s+)?(?:verses?|versus)\b)`, 'iu')
   const chapterNamedAgain = (text: string, lead = ''): Detection[] => {
     const bible = ctx.services.bible
     const held = anchor
@@ -3318,7 +3392,7 @@ export const createDetector = (
     // "Verse 4, I mean, verse 14" is verse 14 (see correctedCitations).
     const normalised = correctedCitations(normaliseNumberWords(text))
     // A book of its own means this is not a continuation.
-    for (const word of normalised.toLowerCase().split(/[^a-z]+/)) {
+    for (const word of normalised.toLowerCase().split(/[^\p{L}\p{M}]+/u)) {
       if (BOOK_WORDS.has(word)) return []
     }
     const match = VERSE_NAMED.exec(normalised)
@@ -3381,7 +3455,7 @@ export const createDetector = (
     {
       const words = `${lead} ${normalised.slice(0, match.index)}`.split(/\s+/).filter(Boolean)
       const last = words[words.length - 1] ?? ''
-      const plain = (w: string): string => w.toLowerCase().replace(/[^a-z0-9]/g, '')
+      const plain = lettersAndDigits
       const before = plain(words[words.length - 2] ?? '')
       if (!/[.!?;:]/.test(last) && NUMBER_WORD.test(plain(last)) && !CUE_WORDS.has(before) && !JOIN_WORDS.has(before)) {
         return []
@@ -3430,7 +3504,7 @@ export const createDetector = (
       ) {
         chapter = verse
         first = other
-        followed = /[a-z]/i.test(rest)
+        followed = /\p{L}/u.test(rest)
       }
     }
     /*
@@ -3585,7 +3659,7 @@ export const createDetector = (
        * verse past the end of the chapter, says nothing certain: no verse.
        */
       const between = stretch.slice(0, match.index)
-      const restated = new RegExp(String.raw`(?:^|[^\w-])(${NUMBER_RUN})\W*(?:(?:from|in|at|and)\W+)*$`, 'i').exec(between)
+      const restated = new RegExp(String.raw`(?:^|[^\p{L}\p{M}\p{N}_-])(${NUMBER_RUN})${APART}*(?:(?:from|in|at|and)${APART}+)*$`, 'iu').exec(between)
       const said = restated ? spokenNumber(restated[1] ?? '') : chapter
       if (!restated && /\d/.test(between)) continue
       if (!(said >= 1 && said <= book.chapters)) continue
@@ -3788,7 +3862,8 @@ export const createDetector = (
    * may still grow and has not yet said what it counts.
    */
   const FINISHED_PENDING_TAIL = 12
-  const ENDS_ON_NUMBER = new RegExp(String.raw`(?:\d|\b(?:${NUMBER_TOKEN}))[^\w]*$`, 'i')
+  const ENDS_ON_NUMBER = new RegExp(String.raw`(?:\d|\b(?:${NUMBER_TOKEN}))${APART}*$`, 'iu')
+  const UNITS_FIRST = new RegExp(String.raw`^${APART}*(one|two|three|four|five|six|seven|eight|nine|[1-9])\s+(?=from\b|verses?\b)`, 'iu')
   const finishedPending = (held: { detections: Detection[]; line: string }, line: string): Detection[] => {
     const after = newWordsOf(held.line, line).trim()
     if (!after || ENDS_ON_NUMBER.test(after)) return []
@@ -3796,7 +3871,7 @@ export const createDetector = (
     let joined: string | null = null
     let chapter: number | null = null
     const tens = /\b(\d*[1-9]0)\s*[.,]?\s*$/.exec(tail)
-    const units = /^[^\w]*(one|two|three|four|five|six|seven|eight|nine|[1-9])\s+(?=from\b|verses?\b)/i.exec(after)
+    const units = UNITS_FIRST.exec(after)
     if (/\b(?:verses?|versus)\s*[.,:;]?\s*$/i.test(tail)) joined = `${tail.replace(/[.,:;]\s*$/, '')} ${after}`
     else if (tens && units) {
       chapter = Number(tens[1]) + (ONES[(units[1] ?? '').toLowerCase()] ?? Number(units[1]))
@@ -4261,7 +4336,7 @@ export const createDetector = (
      * book propagating into the next reference is how "1 Samuel 24:3-4" was
      * followed by "1 Samuel 24:4" on a morning the preacher read Psalm 24.
      */
-    onProvisionalLine(text: string, heardAt?: number, quiet?: number): void {
+    onProvisionalLine(text: string, heardAt?: number, quiet?: number, becomes?: number | null): void {
       const line = text.trim()
       if (!line) return
       hearPsalmDigits(line)
@@ -4364,7 +4439,7 @@ export const createDetector = (
         const versesUpOneAtATime = ctx.settings().bible.general?.followReading !== false
         const startAsAnyVerse = versesUpOneAtATime && (ONES[last] !== undefined || TENS[last] !== undefined || /^\d{1,3}$/.test(last))
         if (start >= 1 && !startAsAnyVerse) return start
-        const cut = /^[a-z]{3,}$/.test(last) && ONES[last] === undefined && TENS[last] === undefined && NUMBER_WORD_LIST.some((w) => w.startsWith(last))
+        const cut = becomes === undefined && /^[a-z]{3,}$/.test(last) && ONES[last] === undefined && TENS[last] === undefined && NUMBER_WORD_LIST.some((w) => w.startsWith(last))
         const body = cut ? said.replace(/\s*\S+\s*$/, '') : said
         const run = (cut ? /(\d{1,3}):(\d{1,3})(?:\s+\d{1,3})*\s*$/ : /(\d{1,3}):(\d{1,3})(?:\s+\d{1,3})+\s*$/).exec(body)
         if (run) return Number(run[2])
@@ -4373,6 +4448,12 @@ export const createDetector = (
         const value = TENS[last] ?? (digits !== undefined ? Number(digits) : Number.NaN)
         // Whole once quiet has followed it long enough (UNITS_WHOLE_QUIET, TENS_WHOLE_QUIET).
         const heardWhole = (enough: number): boolean => quiet !== undefined && quiet >= enough
+        // In another language its own numbers say what grows: "zwei" is the front of "zweiundzwanzig".
+        if (becomes !== undefined) {
+          if (becomes === null || digits === undefined || heardWhole(TENS_WHOLE_QUIET)) return null
+          growsInto = becomes
+          return value
+        }
         if (value >= 20 && value < 100 && value % 10 === 0) {
           if (heardWhole(TENS_WHOLE_QUIET)) return null
           growsInto = value + 1
@@ -4383,7 +4464,7 @@ export const createDetector = (
          * And a digit after "Psalm one": on 8 Dec "Psalm one three" went up as
          * Psalm 1:3 half a second before "six" made it Psalm 136.
          */
-        const [third, second, first] = words.slice(-3).map((w) => w.toLowerCase().replace(/[^a-z0-9]/g, ''))
+        const [third, second, first] = words.slice(-3).map(lettersAndDigits)
         const psalm = second === 'chapter' ? third : second
         if (units >= 1 && units <= 9 && (first === 'one' || first === '1') && /^(?:psalms?|ps)$/.test(psalm ?? '')) return units
         const afterTens = TENS[(words.pop() ?? '').toLowerCase()] !== undefined

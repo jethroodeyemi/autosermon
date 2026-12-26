@@ -5,6 +5,8 @@
  * chapters -> verses, and the verse list is keyboard-driven so an operator can
  * walk a passage with the arrow keys and send with Enter.
  */
+import { tr } from '@shared/i18n'
+import { shownRef } from '@shared/book-name'
 import React, { useEffect, useMemo, useRef, useState } from 'react'
 import type { BibleTranslation, Verse } from '@shared/types'
 import { Button, Empty, cx, useMenu } from '@/components/ui'
@@ -57,7 +59,9 @@ export const ChapterTab: React.FC<ChapterTabProps> = ({ translations, loading })
 
   const actions = useVerseActions()
   const { menu, openAt } = useMenu()
-  const [draft, setDraft] = useState(bibleRef)
+  // The chapter open, its book named as its Bible names it.
+  const shown = shownRef(bibleRef, chapterVerses)
+  const [draft, setDraft] = useState(shown)
   const [refError, setRefError] = useState<string | null>(null)
   const [browseOpen, setBrowseOpen] = useState(false)
   const currentRef = useRef<HTMLElement>(null)
@@ -66,7 +70,7 @@ export const ChapterTab: React.FC<ChapterTabProps> = ({ translations, loading })
   const missing = !loading && installed.length > 0 && !installed.some((t) => t.id === translation)
   const noneInstalled = !loading && translations.length > 0 && installed.length === 0
 
-  useEffect(() => setDraft(bibleRef), [bibleRef])
+  useEffect(() => setDraft(shown), [shown])
 
   /* -------------------------------------------------- load a reference */
 
@@ -85,13 +89,14 @@ export const ChapterTab: React.FC<ChapterTabProps> = ({ translations, loading })
       const asked = /\d/.test(wanted) ? wanted : `${wanted} 1`
       const parsed = await window.autosermon['bible:parseRef'](asked)
       if (!parsed[0]) {
-        setRefError(`“${wanted}” is not a valid reference. Try “John 3” or “Psalm 23:1”.`)
+        setRefError(tr('“{text}” is not a valid reference. Try “John 3” or “Psalm 23:1”.', { text: wanted }))
         return
       }
       const keepVerse = verse ?? (parsed[0].verse > 0 ? parsed[0].verse : undefined)
       await loadChapter(asked, keepVerse === undefined ? undefined : { keepVerse })
       // The book written out, even when the chapter was already the one open.
-      setDraft(useStore.getState().bibleRef)
+      const now = useStore.getState()
+      setDraft(shownRef(now.bibleRef, now.chapterVerses))
     } catch (err) {
       setRefError(err instanceof Error ? err.message : String(err))
     }
@@ -147,7 +152,7 @@ export const ChapterTab: React.FC<ChapterTabProps> = ({ translations, loading })
      * verse — by number, which a translation that leaves verses out needs —
      * and the effect above scrolls that verse into view.
      */
-    if (draft.trim() !== bibleRef.trim()) return
+    if (draft.trim() !== shown.trim()) return
     followed.current = live
     void loadChapter(live, programVerseNumber ? { keepVerse: programVerseNumber } : undefined)
   }, [
@@ -157,7 +162,7 @@ export const ChapterTab: React.FC<ChapterTabProps> = ({ translations, loading })
     setCurrentVerse,
     loadChapter,
     draft,
-    bibleRef
+    shown
   ])
 
   /* ---------------------------------------------------------- keyboard */
@@ -210,7 +215,7 @@ export const ChapterTab: React.FC<ChapterTabProps> = ({ translations, loading })
   return (
     <>
       <div className={s.chapterHead}>
-        <div className="label">Chapter browser</div>
+        <div className="label">{tr('Chapter browser')}</div>
 
         <form
           className={s.refForm}
@@ -222,10 +227,10 @@ export const ChapterTab: React.FC<ChapterTabProps> = ({ translations, loading })
         >
           <input
             className={cx(s.refInput, refError && s.refInputBad)}
-            title="e.g. John 3 or Psalm 23:1"
-            aria-label="Bible reference"
+            title={tr('e.g. John 3 or Psalm 23:1')}
+            aria-label={tr('Bible reference')}
             aria-invalid={!!refError}
-            placeholder="Book chapter:verse"
+            placeholder={tr('Book chapter:verse')}
             value={draft}
             onChange={(e) => {
               setDraft(e.target.value)
@@ -238,7 +243,7 @@ export const ChapterTab: React.FC<ChapterTabProps> = ({ translations, loading })
             // sign anything had failed.
             onBlur={() => {
               const text = draft.trim()
-              if (!text || text === bibleRef) return
+              if (!text || text === bibleRef || text === shown) return
               void window.autosermon['bible:parseRef'](text)
                 .then((refs) => {
                   if (refs[0]) setBibleRef(refs[0].shortForm ? withBookName(text, refs[0].book) : text)
@@ -247,7 +252,7 @@ export const ChapterTab: React.FC<ChapterTabProps> = ({ translations, loading })
             }}
           />
           <Button type="submit" className={s.loadBtn} disabled={!draft.trim()}>
-            Load
+            {tr('Load')}
           </Button>
         </form>
         {refError && <p className={s.refError}>{refError}</p>}
@@ -264,7 +269,7 @@ export const ChapterTab: React.FC<ChapterTabProps> = ({ translations, loading })
             aria-expanded={browseOpen}
             onClick={() => setBrowseOpen((o) => !o)}
           >
-            Browse Bible <span className={s.caret}>▾</span>
+            {tr('Browse Bible')} <span className={s.caret}>▾</span>
           </Button>
           <BrowsePopover
             open={browseOpen}
@@ -289,20 +294,20 @@ export const ChapterTab: React.FC<ChapterTabProps> = ({ translations, loading })
       {noneInstalled || missing ? (
         <Empty className={s.grow}>
           <p className={s.emptyCopy}>
-            {noneInstalled ? 'No translations installed' : `${translation} is not installed`}
+            {noneInstalled ? tr('No translations installed') : tr('{translation} is not installed', { translation })}
           </p>
           <Button variant="primary" size="md" onClick={() => setOverlay({ translationsModal: true })}>
-            Install translations
+            {tr('Install translations')}
           </Button>
         </Empty>
       ) : chapterVerses.length === 0 ? (
         <Empty className={s.grow}>
           <p className={s.emptyCopy}>
-            {loading ? 'Loading translations…' : 'No passage loaded'}
+            {loading ? tr('Loading translations…') : tr('No passage loaded')}
           </p>
           {!loading && (
             <Button size="md" onClick={() => setBrowseOpen(true)}>
-              Browse Bible
+              {tr('Browse Bible')}
             </Button>
           )}
         </Empty>
@@ -311,7 +316,7 @@ export const ChapterTab: React.FC<ChapterTabProps> = ({ translations, loading })
           className={cx(s.verseList, 'scroll')}
           tabIndex={0}
           role="group"
-          aria-label={`${bibleRef} (${translation}) — arrow keys move, Enter sends`}
+          aria-label={tr('{reference} ({translation}) — arrow keys move, Enter sends', { reference: shown, translation })}
           onKeyDown={onKeyDown}
         >
           {chapterVerses.map((v, i) => (

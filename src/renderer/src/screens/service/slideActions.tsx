@@ -9,6 +9,7 @@
  * is an edit to the slide like any other, through the store's updateSlides,
  * so it is saved and reaches every window the same way.
  */
+import { tr, trx } from '@shared/i18n'
 import React, { useCallback, useMemo, useState } from 'react'
 import type { Id, ServiceItem, Slide, SlideAction } from '@shared/types'
 import {
@@ -20,7 +21,7 @@ import {
   type ActionDraft,
   type ActionNames
 } from '@shared/slide-actions'
-import { AUDIO_MIXES, AUTO_LABEL, PLAYER_OPS, switcherOffers, type SwitcherOffers } from '@shared/switcher-actions'
+import { AUDIO_MIXES, autoLabel, PLAYER_OPS, switcherOffers, type SwitcherOffers } from '@shared/switcher-actions'
 import { PIP_POSITIONS, SUPER_LAYOUTS, SWITCHER_STYLES, type SwitcherView } from '@shared/switcher'
 import { useStore } from '@/store'
 import { PromptDialog, cx, type MenuItemSpec } from '@/components/ui'
@@ -223,7 +224,7 @@ export const SlideActionBadges: React.FC<{ actions: SlideAction[]; inline?: bool
     <span
       className={cx(st.badges, inline && st.badgesInline)}
       title={summary}
-      aria-label={`Actions: ${summary}`}
+      aria-label={tr('Actions: {summary}', { summary })}
       data-slide-actions={actions.length}
     >
       {kinds.slice(0, MAX_ICONS).map((kind) => (
@@ -263,48 +264,48 @@ const switcherItems = (has: SwitcherOffers, to: ActionChoiceHooks['to']): MenuIt
   const onOff = (label: string, op: 'key' | 'dsk', index: number): MenuItemSpec => ({
     label,
     items: [
-      { label: 'On', onSelect: to({ kind: 'switcher', op, index, on: true }) },
-      { label: 'Off', onSelect: to({ kind: 'switcher', op, index, on: false }) }
+      { label: tr('On'), onSelect: to({ kind: 'switcher', op, index, on: true }) },
+      { label: tr('Off'), onSelect: to({ kind: 'switcher', op, index, on: false }) }
     ]
   })
   const sources = (op: 'cut' | 'preview'): MenuItemSpec[] =>
-    has.sources.length === 0 ? none('No sources') : has.sources.map(([source, name]) => ({ label: name, onSelect: to({ kind: 'switcher', op, source }) }))
+    has.sources.length === 0 ? none(tr('No sources')) : has.sources.map(([source, name]) => ({ label: name, onSelect: to({ kind: 'switcher', op, source }) }))
   return [
-    { label: 'Cut to', items: sources('cut') },
-    { label: 'Preview', items: sources('preview') },
-    { label: AUTO_LABEL, onSelect: to({ kind: 'switcher', op: 'auto' }) },
+    { label: tr('Cut to'), items: sources('cut') },
+    { label: tr('Preview'), items: sources('preview') },
+    { label: autoLabel(), onSelect: to({ kind: 'switcher', op: 'auto' }) },
     {
-      label: 'Transition',
+      label: tr('Transition'),
       items: SWITCHER_STYLES.filter((s) => has.styles.includes(s.id)).map((s) => ({ label: s.label, onSelect: to({ kind: 'switcher', op: 'style', style: s.id }) }))
     },
     {
-      label: 'Key',
+      label: trx('video switcher', 'Key'),
       items:
         has.keys + has.dsks === 0
-          ? none('No keys')
-          : [...numbered(has.keys, (i) => onOff(`Key ${i + 1}`, 'key', i)), ...numbered(has.dsks, (i) => onOff(`DSK ${i + 1}`, 'dsk', i))]
+          ? none(tr('No keys'))
+          : [...numbered(has.keys, (i) => onOff(tr('Key {n}', { n: i + 1 }), 'key', i)), ...numbered(has.dsks, (i) => onOff(`DSK ${i + 1}`, 'dsk', i))]
     },
     ...(has.keys > 0
       ? [
           {
-            label: 'Picture in picture',
+            label: tr('Picture in picture'),
             items: [
               ...PIP_POSITIONS.map((p) => ({ label: p.label, onSelect: to({ kind: 'switcher', op: 'pip', position: p.id }) })),
               { sep: true } as MenuItemSpec,
-              { label: 'Off', onSelect: to({ kind: 'switcher', op: 'pip', position: null }) }
+              { label: tr('Off'), onSelect: to({ kind: 'switcher', op: 'pip', position: null }) }
             ]
           }
         ]
       : []),
     ...(has.layouts
-      ? [{ label: 'Super source', items: SUPER_LAYOUTS.map((l) => ({ label: l.label, onSelect: to({ kind: 'switcher', op: 'super', layout: l.id }) })) }]
+      ? [{ label: tr('Super source'), items: SUPER_LAYOUTS.map((l) => ({ label: l.label, onSelect: to({ kind: 'switcher', op: 'super', layout: l.id }) })) }]
       : []),
     ...(has.players > 0
       ? [
           {
-            label: 'Media player',
+            label: tr('Media player'),
             items: numbered(has.players, (i) => ({
-              label: `Media player ${i + 1}`,
+              label: tr('Media player {n}', { n: i + 1 }),
               items: PLAYER_OPS.map((o) => ({ label: o.label, onSelect: to({ kind: 'switcher', op: 'player', index: i, do: o.id }) }))
             }))
           }
@@ -313,7 +314,7 @@ const switcherItems = (has: SwitcherOffers, to: ActionChoiceHooks['to']): MenuIt
     ...(has.channels.length > 0
       ? [
           {
-            label: 'Audio',
+            label: tr('Audio'),
             items: has.channels.map(([channel, name]) => ({
               label: name,
               items: AUDIO_MIXES.map((m) => ({ label: m.label, onSelect: to({ kind: 'switcher', op: 'audio', channel, mix: m.id }) }))
@@ -324,13 +325,13 @@ const switcherItems = (has: SwitcherOffers, to: ActionChoiceHooks['to']): MenuIt
     ...(has.atem
       ? [
           {
-            label: 'ATEM macro',
-            items: has.macros.length === 0 ? none('No ATEM macros') : has.macros.map(([index, name]) => ({ label: name, onSelect: to({ kind: 'switcher', op: 'macro', index: Number(index) }) }))
+            label: tr('ATEM macro'),
+            items: has.macros.length === 0 ? none(tr('No ATEM macros')) : has.macros.map(([index, name]) => ({ label: name, onSelect: to({ kind: 'switcher', op: 'macro', index: Number(index) }) }))
           }
         ]
       : []),
-    { label: 'Fade to black', onSelect: to({ kind: 'switcher', op: 'black', on: true }) },
-    { label: 'Up from black', onSelect: to({ kind: 'switcher', op: 'black', on: false }) }
+    { label: tr('Fade to black'), onSelect: to({ kind: 'switcher', op: 'black', on: true }) },
+    { label: tr('Up from black'), onSelect: to({ kind: 'switcher', op: 'black', on: false }) }
   ]
 }
 
@@ -355,21 +356,21 @@ export function useActionChoices(): (hooks: ActionChoiceHooks) => MenuItemSpec[]
     ({ to, pickMedia, askStageMessage, clearsSlide, macroId }: ActionChoiceHooks): MenuItemSpec[] => {
       const none = (label: string): MenuItemSpec[] => [{ label, disabled: true }]
       const showHide = (show: ActionDraft, hide: ActionDraft): MenuItemSpec[] => [
-        { label: 'Show', onSelect: to(show) },
-        { label: 'Hide', onSelect: to(hide) }
+        { label: tr('Show'), onSelect: to(show) },
+        { label: tr('Hide'), onSelect: to(hide) }
       ]
 
       const stageScreens = unpack(stageNames).map(([id, name]) => ({ id, name }))
       const stage: MenuItemSpec[] =
         (stageLayouts ?? []).length === 0
-          ? none('No stage layouts')
+          ? none(tr('No stage layouts'))
           : stageLayouts.map((layout) =>
               stageScreens.length > 1
                 ? {
                     label: layout.name,
                     items: [
                       {
-                        label: 'All stage screens',
+                        label: tr('All stage screens'),
                         onSelect: to({ kind: 'stage-layout', outputId: null, layoutId: layout.id })
                       },
                       { sep: true },
@@ -385,95 +386,95 @@ export function useActionChoices(): (hooks: ActionChoiceHooks) => MenuItemSpec[]
       const audio = media.filter((a) => a.kind === 'audio')
       const others = macros.filter((m) => m.id !== macroId)
       const drive = (timerId: Id): MenuItemSpec[] => [
-        { label: 'Start', onSelect: to({ kind: 'timer', op: 'start', timerId }) },
-        { label: 'Pause', onSelect: to({ kind: 'timer', op: 'pause', timerId }) },
-        { label: 'Reset', onSelect: to({ kind: 'timer', op: 'reset', timerId }) }
+        { label: tr('Start'), onSelect: to({ kind: 'timer', op: 'start', timerId }) },
+        { label: tr('Pause'), onSelect: to({ kind: 'timer', op: 'pause', timerId }) },
+        { label: tr('Reset'), onSelect: to({ kind: 'timer', op: 'reset', timerId }) }
       ]
 
       return [
         {
-          label: 'Clear',
+          label: tr('Clear'),
           items: [
-            { label: 'All', onSelect: to({ kind: 'clear', target: 'all' }) },
-            ...(clearsSlide ? [{ label: 'Slide', onSelect: to({ kind: 'clear', target: 'slide' }) }] : []),
-            { label: 'Media', onSelect: to({ kind: 'clear', target: 'media' }) },
-            { label: 'Props', onSelect: to({ kind: 'clear', target: 'props' }) },
-            { label: 'Messages', onSelect: to({ kind: 'clear', target: 'messages' }) },
-            { label: 'Video input', onSelect: to({ kind: 'clear', target: 'videoInput' }) },
-            { label: 'Audio', onSelect: to({ kind: 'clear', target: 'audio' }) }
+            { label: tr('All'), onSelect: to({ kind: 'clear', target: 'all' }) },
+            ...(clearsSlide ? [{ label: tr('Slide'), onSelect: to({ kind: 'clear', target: 'slide' }) }] : []),
+            { label: tr('Media'), onSelect: to({ kind: 'clear', target: 'media' }) },
+            { label: tr('Props'), onSelect: to({ kind: 'clear', target: 'props' }) },
+            { label: tr('Messages'), onSelect: to({ kind: 'clear', target: 'messages' }) },
+            { label: tr('Video input'), onSelect: to({ kind: 'clear', target: 'videoInput' }) },
+            { label: tr('Audio'), onSelect: to({ kind: 'clear', target: 'audio' }) }
           ]
         },
         {
-          label: 'Look',
+          label: tr('Look'),
           items:
             (looks ?? []).length === 0
-              ? none('No looks')
+              ? none(tr('No looks'))
               : (looks ?? []).map((l) => ({ label: l.name, onSelect: to({ kind: 'look', lookId: l.id }) }))
         },
-        { label: 'Stage', items: stage },
-        { label: 'Stage message…', onSelect: askStageMessage },
-        { label: 'Hide stage message', onSelect: to({ kind: 'stage-message', text: null }) },
+        { label: tr('Stage'), items: stage },
+        { label: tr('Stage message…'), onSelect: askStageMessage },
+        { label: tr('Hide stage message'), onSelect: to({ kind: 'stage-message', text: null }) },
         {
-          label: 'Timer',
+          label: tr('Timer'),
           // One timer needs no naming.
-          items: timers.length === 0 ? none('No timers') : timers.length === 1 ? drive(timers[0].id) : timers.map((t) => ({ label: t.name, items: drive(t.id) }))
+          items: timers.length === 0 ? none(tr('No timers')) : timers.length === 1 ? drive(timers[0].id) : timers.map((t) => ({ label: t.name, items: drive(t.id) }))
         },
         {
-          label: 'Schedule',
+          label: tr('Schedule'),
           items: [
-            { label: 'Next session', onSelect: to({ kind: 'timer', op: 'next' }) },
+            { label: tr('Next session'), onSelect: to({ kind: 'timer', op: 'next' }) },
             ...((sessions ?? []).length > 0 ? [{ sep: true } as MenuItemSpec] : []),
             ...(sessions ?? []).map((s) => ({
-              label: `Start “${s.name}”`,
+              label: tr('Start “{name}”', { name: s.name }),
               onSelect: to({ kind: 'timer', op: 'start', sessionId: s.id })
             }))
           ]
         },
         {
-          label: 'Props',
+          label: tr('Props'),
           items:
             props.length === 0
-              ? none('No props')
+              ? none(tr('No props'))
               : props.map((p) => ({
                   label: p.name,
                   items: showHide({ kind: 'prop', propId: p.id, show: true }, { kind: 'prop', propId: p.id, show: false })
                 }))
         },
         {
-          label: 'Message',
+          label: tr('Message'),
           items:
             messages.length === 0
-              ? none('No messages')
+              ? none(tr('No messages'))
               : messages.map((m) => ({
                   label: m.name,
                   items: showHide({ kind: 'message', messageId: m.id, show: true }, { kind: 'message', messageId: m.id, show: false })
                 }))
         },
-        { label: 'Media…', onSelect: pickMedia },
+        { label: tr('Media…'), onSelect: pickMedia },
         {
-          label: 'Audio',
-          items: audio.length === 0 ? none('No audio') : audio.map((a) => ({ label: a.name, onSelect: to({ kind: 'audio', assetId: a.id }) }))
+          label: tr('Audio'),
+          items: audio.length === 0 ? none(tr('No audio')) : audio.map((a) => ({ label: a.name, onSelect: to({ kind: 'audio', assetId: a.id }) }))
         },
-        { label: 'Switcher', items: switcherItems(switcher, to) },
+        { label: tr('Switcher'), items: switcherItems(switcher, to) },
         {
-          label: 'Video input',
+          label: tr('Video input'),
           items:
             (videoInputs ?? []).length === 0
-              ? none('No video inputs')
+              ? none(tr('No video inputs'))
               : (videoInputs ?? []).map((v) => ({ label: v.name, onSelect: to({ kind: 'video-input', inputId: v.id }) }))
         },
         {
-          label: 'Macro',
-          items: others.length === 0 ? none('No macros') : others.map((m) => ({ label: m.name, dot: m.color, onSelect: to({ kind: 'macro', macroId: m.id }) }))
+          label: tr('Macro'),
+          items: others.length === 0 ? none(tr('No macros')) : others.map((m) => ({ label: m.name, dot: m.color, onSelect: to({ kind: 'macro', macroId: m.id }) }))
         },
         {
-          label: 'Capture',
+          label: tr('Capture'),
           items: [
-            { label: 'Start stream', onSelect: to({ kind: 'capture', target: 'stream', op: 'start' }) },
-            { label: 'End stream', onSelect: to({ kind: 'capture', target: 'stream', op: 'stop' }) },
+            { label: tr('Start stream'), onSelect: to({ kind: 'capture', target: 'stream', op: 'start' }) },
+            { label: tr('End stream'), onSelect: to({ kind: 'capture', target: 'stream', op: 'stop' }) },
             { sep: true },
-            { label: 'Start recording', onSelect: to({ kind: 'capture', target: 'recording', op: 'start' }) },
-            { label: 'Stop recording', onSelect: to({ kind: 'capture', target: 'recording', op: 'stop' }) }
+            { label: tr('Start recording'), onSelect: to({ kind: 'capture', target: 'recording', op: 'start' }) },
+            { label: tr('Stop recording'), onSelect: to({ kind: 'capture', target: 'recording', op: 'stop' }) }
           ]
         }
       ]
@@ -542,7 +543,7 @@ export function useSlideActionMenu(): {
     (item: ServiceItem, targets: number[]): MenuItemSpec[] => {
       const slideIds = idsOf(item, targets)
       const addAction: MenuItemSpec = {
-        label: 'Add action',
+        label: tr('Add action'),
         items: choices({
           to: (draft) => (): void => add(item.id, slideIds, draft),
           pickMedia: () => pickMedia(item, targets),
@@ -572,14 +573,14 @@ export function useSlideActionMenu(): {
           ? []
           : [
               {
-                label: 'Actions',
+                label: tr('Actions'),
                 items: [
                   ...[...existing].map(([key, a]) => ({
                     label: describeSlideAction(a, names),
-                    items: [{ label: 'Remove', danger: true, onSelect: remove(key) }]
+                    items: [{ label: tr('Remove'), danger: true, onSelect: remove(key) }]
                   })),
                   { sep: true },
-                  { label: 'Remove all', danger: true, onSelect: remove(null) }
+                  { label: tr('Remove all'), danger: true, onSelect: remove(null) }
                 ]
               }
             ]
@@ -592,9 +593,9 @@ export function useSlideActionMenu(): {
   const dialogs = (
     <PromptDialog
       open={stagePrompt !== null}
-      title="Stage message"
-      label="Message"
-      confirmLabel="Add"
+      title={tr('Stage message')}
+      label={tr('Message')}
+      confirmLabel={tr('Add')}
       onSubmit={(text) => {
         if (stagePrompt) add(stagePrompt.itemId, stagePrompt.slideIds, { kind: 'stage-message', text })
       }}

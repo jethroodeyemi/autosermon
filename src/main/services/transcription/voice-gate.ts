@@ -24,6 +24,7 @@
  *
  * including speech buried under an air conditioner louder than the speaker.
  */
+import { folded, spaced } from '../../../shared/words'
 
 /** 30 ms: about the length of one speech sound. */
 const FRAME_MS = 30
@@ -286,9 +287,8 @@ const FILLER = new Set([
 
 /** Whether a line is one of the model's stock answers to silence. */
 export const looksInvented = (text: string): boolean => {
-  const clean = text
-    .toLowerCase()
-    .replace(/[^a-z0-9\s']/g, ' ')
+  const clean = folded(spaced(text))
+    .replace(/[^\p{L}\p{M}\p{N}\s']/gu, ' ')
     .replace(/\s+/g, ' ')
     .trim()
   if (!clean) return true

@@ -14,6 +14,7 @@
  * an update's restart, the test harness) goes through, so nothing can hold the
  * app open.
  */
+import { tr } from '../shared/i18n'
 import { app, dialog, type BrowserWindow } from 'electron'
 import type { MainEvent } from '../shared/types'
 
@@ -21,7 +22,7 @@ let unsaved = false
 let quitting = false
 let emit: ((event: MainEvent) => void) | null = null
 
-/** What quitting would stop, each as a phrase ("the recording"), or null while it is not running. */
+/** What quitting would stop, 'the recording' or 'the stream', or null while it is not running. */
 const leaveChecks: Array<() => string | null> = []
 /** Set once the operator agreed to quit, so the closes that follow go through. */
 let quitAgreed = false
@@ -40,15 +41,20 @@ const running = (): string[] => leaveChecks.map((what) => what()).filter((what):
 async function agreeToStop(win: BrowserWindow | null): Promise<boolean> {
   const what = running()
   if (quitAgreed || what.length === 0) return true
-  const list = what.length === 1 ? what[0]! : `${what.slice(0, -1).join(', ')} and ${what[what.length - 1]}`
+  const detail =
+    what.length > 1
+      ? tr('The recording and the stream will stop.')
+      : what[0] === 'the stream'
+        ? tr('The stream will stop.')
+        : tr('The recording will stop.')
   const options = {
     type: 'warning' as const,
-    buttons: ['Quit', 'Cancel'],
+    buttons: [tr('Quit'), tr('Cancel')],
     defaultId: 1,
     cancelId: 1,
     noLink: true,
-    message: 'Quit AutoSermon?',
-    detail: `${list.charAt(0).toUpperCase()}${list.slice(1)} will stop.`
+    message: tr('Quit AutoSermon?'),
+    detail
   }
   const { response } = win && !win.isDestroyed() ? await dialog.showMessageBox(win, options) : await dialog.showMessageBox(options)
   if (response === 0) quitAgreed = true

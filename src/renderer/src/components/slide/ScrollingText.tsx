@@ -15,6 +15,7 @@
  */
 import React, { useLayoutEffect, useRef, useState } from 'react'
 import type { TextLayer, TextScroll } from '@shared/types'
+import { textLanguage } from '@shared/typesetting'
 import { featherMask, scrollAxis, scrollPlan, scrollTimings, type ScrollAxis, type ScrollPlan } from '@shared/props'
 import { slideTextCss } from './textCss'
 
@@ -23,7 +24,8 @@ export interface ScrollingTextProps {
   scroll: TextScroll
   /** Canvas unit -> rendered pixel. */
   scale: number
-  /** The words, already made into one line for sideways text (see scrollingText). */
+  /** The words, already made into one line for sideways text (see scrollingText), and as they are drawn. */
+  words: string
   body: React.ReactNode
   /** The size words with none of their own start at, in the slide's units. */
   autoSize: number
@@ -52,7 +54,7 @@ const ownSize = (layer: TextLayer, axis: ScrollAxis, autoSize: number): number =
 
 const V_ALIGN = { top: 'flex-start', middle: 'center', bottom: 'flex-end' } as const
 
-export const ScrollingText: React.FC<ScrollingTextProps> = ({ layer, scroll, scale, autoSize, body, clock }) => {
+export const ScrollingText: React.FC<ScrollingTextProps> = ({ layer, scroll, scale, autoSize, words, body, clock }) => {
   const axis = scrollAxis(scroll.direction)
   const st = layer.style
   const pad = st.padding * scale
@@ -132,8 +134,9 @@ export const ScrollingText: React.FC<ScrollingTextProps> = ({ layer, scroll, sca
   return (
     <div
       data-scroll={scroll.direction}
+      lang={textLanguage(words)}
       style={{
-        ...slideTextCss(st, scale),
+        ...slideTextCss(st, scale, words),
         padding: 0,
         width: '100%',
         height: '100%',

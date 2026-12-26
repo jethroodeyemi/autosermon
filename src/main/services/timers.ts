@@ -20,6 +20,7 @@
  * happens on the desk that started the timer; one following it over the
  * network gets what it put up from there.
  */
+import { tr } from '../../shared/i18n'
 import { mkdir, readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { log } from '../log'
@@ -337,7 +338,7 @@ function arm(): void {
 
 const find = (id: unknown): AppTimer => {
   const timer = timers().find((t) => t.id === id)
-  if (!timer) throw new Error('That timer is no longer in the library.')
+  if (!timer) throw new Error(tr('That timer is no longer in the library.'))
   return timer
 }
 

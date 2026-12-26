@@ -28,6 +28,7 @@ import { tmpdir } from 'node:os'
 import { join, posix } from 'node:path'
 import { CANVAS, defaultTextStyle, makeId, noFill, solidBg } from '@shared/defaults'
 import { readSize, sameShape, sameSize, withSize } from '@shared/sizes'
+import { wordCount } from '@shared/words'
 import type { Layer, LayerBase, MediaAsset, Rect, Slide, SlideAction, SlideCanvas, SlideKind, TextStyle } from '@shared/types'
 import { canonicalGroup } from '../importers'
 import type { ParsedPresentation, ProDesign, ProMediaObject, ProObject, ProSlide, ProTextLook } from './propresenter-read'
@@ -356,7 +357,7 @@ const slideOf = (
   let notes: string | undefined
   if (!words && seen) notes = seen.text
   // A picture with words of its own under the slide's: those are the slide's too. A pattern reads as nothing.
-  if (words && seen?.text && seen.text.split(/\s+/).length >= 3) notes = `${source.lines.join('\n')}\n${seen.text}`
+  if (words && seen?.text && wordCount(seen.text) >= 3) notes = `${source.lines.join('\n')}\n${seen.text}`
   const file = picture ?? shown[0] ?? played[played.length - 1]
   const title = design.label ?? (words ? undefined : seen?.headline.slice(0, 60) || file?.asset.name)
 

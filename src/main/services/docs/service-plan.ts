@@ -12,8 +12,10 @@
  * which part of the service the director thinks it is in, so a hallucinated row
  * is a service that runs to the wrong clock.
  */
+import { tr } from '../../../shared/i18n'
 import type { Session } from '@shared/types'
 import { makeId } from '@shared/defaults'
+import { readClock, readDateIn, readMinutes, readRange, serviceHeadingIn, themeIn } from './other-words'
 
 /**
  * What the app does during a stretch of the service.
@@ -57,34 +59,11 @@ export interface ServicePlan {
 
 /* ---------------------------------------------------------------- times */
 
-const CLOCK = /(\d{1,2})\s*[:.]\s*(\d{2})\s*(AM|PM|A\.M\.|P\.M\.)?/i
-
-/** "08:20AM" as "08:20", or null when the text holds no clock time. */
-export const readClock = (raw: string): string | null => {
-  const match = CLOCK.exec(raw)
-  if (!match) return null
-  let hours = Number(match[1])
-  const minutes = Number(match[2])
-  if (!Number.isFinite(hours) || minutes > 59) return null
-  const suffix = match[3]?.replace(/\./g, '').toLowerCase()
-  if (suffix === 'pm' && hours < 12) hours += 12
-  if (suffix === 'am' && hours === 12) hours = 0
-  if (hours > 23) return null
-  return `${String(hours).padStart(2, '0')}:${String(minutes).padStart(2, '0')}`
-}
+export { readClock }
 
 const minutesOfDay = (clock: string): number => {
   const [h, m] = clock.split(':').map(Number)
   return h * 60 + m
-}
-
-/** Both ends of "07:45AM - 08:00AM", if the text is a time range. */
-const readRange = (raw: string): { start: string; end: string } | null => {
-  const parts = raw.split(/\s*(?:-|–|—|to|till|until)\s*/i)
-  if (parts.length < 2) return null
-  const start = readClock(parts[0])
-  const end = readClock(parts.slice(1).join(' '))
-  return start && end ? { start, end } : null
 }
 
 /* ---------------------------------------------------------------- rows */
@@ -118,13 +97,14 @@ const readServiceHeading = (cells: string[]): string | null => {
   if (ordinal) return `${ordinal[1]}${SUFFIX[ordinal[1]] ?? 'th'} Service`
   const named = /^((?:first|second|third|morning|evening|midweek)\s+service)\b/i.exec(text)
   if (named) return named[1].replace(/\b\w/g, (c) => c.toUpperCase())
-  return null
+  // In another language it keeps its own words: "Primer culto". A length beside it makes it an item.
+  return cells.some((cell) => readMinutes(cell) !== null) ? null : serviceHeadingIn(text)
 }
 
 const readTheme = (cells: string[]): string | null => {
   const text = cells.join(' ').trim()
   const match = /\btheme\b[^:]*:\s*(.+)$/i.exec(text)
-  return match ? match[1].trim() : null
+  return match ? match[1].trim() : themeIn(text)
 }
 
 const readDate = (cells: string[]): string | null => {
@@ -133,7 +113,7 @@ const readDate = (cells: string[]): string | null => {
     /\b(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\.?\s+(\d{1,2})(?:st|nd|rd|th)?,?\s+(\d{4})\b/i.exec(
       text
     ) ?? /\b(\d{1,2})(?:st|nd|rd|th)?\s+(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\.?,?\s+(\d{4})\b/i.exec(text)
-  if (!match) return null
+  if (!match) return readDateIn(text)
   const months = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec']
   const monthName = /^\d/.test(match[1]) ? match[2] : match[1]
   const day = /^\d/.test(match[1]) ? match[1] : match[2]
@@ -178,9 +158,9 @@ const readRow = (cells: string[]): PlanItem | null => {
 
   let minutes: number | null = null
   const lead = rest[0]?.trim() ?? ''
-  const bare = /^(\d{1,3})$/.exec(lead)
-  if (bare) {
-    minutes = Number(bare[1])
+  const bare = readMinutes(lead)
+  if (bare !== null) {
+    minutes = bare
     rest = rest.slice(1)
   } else {
     // "20 Praise & Worship" — the length ran into the name.
@@ -192,7 +172,8 @@ const readRow = (cells: string[]): PlanItem | null => {
   }
 
   const name = (rest.shift() ?? '').trim()
-  if (!name || name.length < 3) return null
+  // Two characters of Korean or Chinese are a whole name: 설교, 讲道.
+  if (!name || (name.length < 3 && /^[\x00-\x7f]*$/.test(name))) return null
   // A row with neither a clock nor a duration is not a row.
   if (!start && minutes === null) return null
   // The total line at the foot of the sheet.
@@ -245,7 +226,7 @@ export const readServicePlans = (rows: string[][]): ServicePlan[] => {
 
     const item = readRow(cells)
     if (!item) continue
-    if (!current) current = open('Service')
+    if (!current) current = open(tr('Service'))
     /*
      * A repeated first item starts the next service.
      *
@@ -255,7 +236,7 @@ export const readServicePlans = (rows: string[][]): ServicePlan[] => {
      */
     const previous = current.items[current.items.length - 1]
     if (previous?.start && item.start && minutesOfDay(item.start) < minutesOfDay(previous.start)) {
-      current = open(`Service ${plans.length + 1}`)
+      current = open(tr('Service {number}', { number: plans.length + 1 }))
     }
     current.items.push(item)
   }
@@ -298,6 +279,6 @@ export const planToSessions = (plan: ServicePlan): Session[] =>
     }
     if (item.start) session.start = item.start
     if (item.coordinator) session.minister = item.coordinator
-    if (item.backup) session.notes = `Back-up: ${item.backup}`
+    if (item.backup) session.notes = tr('Back-up: {name}', { name: item.backup })
     return session
   })

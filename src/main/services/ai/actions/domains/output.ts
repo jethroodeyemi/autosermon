@@ -4,8 +4,11 @@
  * screen's role, look, layers, colour, stage layout and display (Settings ›
  * Outputs and the Program panel).
  */
+import { tr, trn } from '../../../../../shared/i18n'
+import { shownRef } from '../../../../../shared/book-name'
 import { LAYOUT_SUCCESSORS, THEME_SUCCESSORS } from '@shared/defaults'
 import { lookScreenOf } from '@shared/looks'
+import { plainWords } from '@shared/words'
 import { SCREEN_SPLITS, freePart, keptSize, partsOverlap, readTarget, targetText } from '@shared/sizes'
 import { assetBackground } from '@shared/media'
 import { isAudienceOutput, isLiveOutput } from '@shared/stage'
@@ -20,6 +23,15 @@ import { ActionError, type ActionEnv, type ActionSpec } from '../types'
 import { pickSource } from './live'
 
 const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v)
+
+const CLEARED: Record<string, string> = {
+  get slide() { return tr('Cleared the slide layer') },
+  get media() { return tr('Cleared the media layer') },
+  get props() { return tr('Cleared the props layer') },
+  get messages() { return tr('Cleared the messages layer') },
+  get video_input() { return tr('Cleared the video input layer') },
+  get audio() { return tr('Cleared the audio layer') }
+}
 
 /** A reference resolved to verses in an installed translation, or a readable refusal. */
 export const versesFor = async (env: ActionEnv, refText: string, translationRef?: unknown): Promise<{ ref: string; translation: string; verses: import('@shared/types').Verse[] }> => {
@@ -36,9 +48,8 @@ export const versesFor = async (env: ActionEnv, refText: string, translationRef?
 
 /** A look's name as people say it: "the Lower third look" is "lower third". */
 const lookKey = (name: string): string =>
-  name
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, ' ')
+  plainWords(name)
+    .join(' ')
     .replace(/\b(?:the|look|looks|theme|style)\b/g, ' ')
     .replace(/\s+/g, ' ')
     .trim()
@@ -219,7 +230,7 @@ const freeDisplay = async (env: ActionEnv, raw: unknown, self: string | null, ta
   return d
 }
 
-const outputLink = link('Outputs', { kind: 'settings', page: 'display', tab: 'Screens' })
+const outputLink = (): ReturnType<typeof link> => link(tr('Outputs'), { kind: 'settings', page: 'display', tab: 'Screens' })
 
 /** A saved look by id or by name, or an error that lists them. */
 export const savedLook = async (env: ActionEnv, idOrName: unknown): Promise<Look> => {
@@ -244,7 +255,7 @@ export const outputActions: ActionSpec[] = [
       const item = await R.item(env, a.itemId)
       const index = R.slideIndex(item, a.slide ?? 0)
       await env.ctx.invoke('program:show', { type: 'slide', itemId: item.id, slideIndex: index, slide: item.slides[index] })
-      return { summary: `Sent ${q(item.name)} slide ${index + 1} to the screens`, data: { itemId: item.id, slide: index } }
+      return { summary: tr('Sent {name} slide {n} to the screens', { name: q(item.name), n: index + 1 }), data: { itemId: item.id, slide: index } }
     }
   },
   {
@@ -277,7 +288,7 @@ export const outputActions: ActionSpec[] = [
     async run(a, env) {
       const found = await versesFor(env, String(a.ref), a.translation)
       await env.ctx.invoke('program:show', { type: 'scripture', verses: found.verses, ref: found.ref, translation: found.translation })
-      return { summary: `Showed ${found.ref} (${found.translation})`, data: { ref: found.ref, translation: found.translation, verses: found.verses.length } }
+      return { summary: tr('Showed {ref} ({translation})', { ref: shownRef(found.ref, found.verses), translation: found.translation }), data: { ref: found.ref, translation: found.translation, verses: found.verses.length } }
     }
   },
   {
@@ -292,7 +303,7 @@ export const outputActions: ActionSpec[] = [
       const asset = await R.media(env, a.assetId)
       if (asset.kind === 'audio') throw new ActionError(`"${asset.name}" is audio; only pictures and videos go on the media layer.`)
       await env.ctx.invoke('program:showMedia', assetBackground(asset))
-      return { summary: `Put ${q(asset.name)} on the media layer` }
+      return { summary: tr('Put {name} on the media layer', { name: q(asset.name) }) }
     }
   },
   {
@@ -326,16 +337,16 @@ export const outputActions: ActionSpec[] = [
               : { action }
       await env.ctx.invoke('program:mediaTransport', command)
       const said: Record<string, string> = {
-        play: 'Playing the video',
-        pause: 'Paused the video',
-        restart: 'Started the video again',
-        seek: `Moved the video to ${a.seconds} s`,
-        skip: `Moved the video ${(a.seconds as number) < 0 ? 'back' : 'on'} ${Math.abs(a.seconds as number)} s`,
-        loop: a.on ? 'The video loops' : 'The video plays once',
-        sound: a.on ? 'The video’s sound is on' : 'The video’s sound is off',
-        volume: `Video volume ${Math.round((a.level as number) * 100)}%`
+        play: tr('Playing the video'),
+        pause: tr('Paused the video'),
+        restart: tr('Started the video again'),
+        seek: tr('Moved the video to {seconds} s', { seconds: Number(a.seconds) }),
+        skip: (a.seconds as number) < 0 ? tr('Moved the video back {seconds} s', { seconds: Math.abs(a.seconds as number) }) : tr('Moved the video on {seconds} s', { seconds: Number(a.seconds) }),
+        loop: a.on ? tr('The video loops') : tr('The video plays once'),
+        sound: a.on ? tr('The video’s sound is on') : tr('The video’s sound is off'),
+        volume: tr('Video volume {percent}%', { percent: Math.round((a.level as number) * 100) })
       }
-      return { summary: said[action] ?? 'Done' }
+      return { summary: said[action] ?? tr('Done') }
     }
   },
   {
@@ -379,7 +390,7 @@ export const outputActions: ActionSpec[] = [
         } as const
       )[layer as 'all']
       await env.ctx.invoke(key)
-      return { summary: layer === 'all' ? 'Cleared the screens' : `Cleared the ${layer.replace('_', ' ')} layer` }
+      return { summary: layer === 'all' ? tr('Cleared the screens') : CLEARED[layer] }
     }
   },
   {
@@ -394,7 +405,7 @@ export const outputActions: ActionSpec[] = [
     async run(a, env) {
       await env.ctx.invoke('program:setLive', a.live === true)
       const state = await env.ctx.invoke('program:state')
-      return { summary: state.live ? 'Turned the audience screens on' : 'Turned the audience screens off', data: { live: state.live } }
+      return { summary: state.live ? tr('Turned the audience screens on') : tr('Turned the audience screens off'), data: { live: state.live } }
     }
   },
   {
@@ -409,7 +420,7 @@ export const outputActions: ActionSpec[] = [
     async run(a, env) {
       await env.ctx.invoke('program:setStageLive', a.on === true)
       const state = await env.ctx.invoke('program:state')
-      return { summary: state.stageLive ? 'Turned the stage screens on' : 'Turned the stage screens off', data: { stageLive: state.stageLive } }
+      return { summary: state.stageLive ? tr('Turned the stage screens on') : tr('Turned the stage screens off'), data: { stageLive: state.stageLive } }
     }
   },
   {
@@ -424,7 +435,7 @@ export const outputActions: ActionSpec[] = [
       const t = await R.translation(env, a.translation)
       const changed = await env.ctx.invoke('program:retranslate', t.id)
       if (!changed) throw new ActionError('There is no verse on the screens to change, or it is already in that translation.')
-      return { summary: `The verse on the screens is now in ${t.id}` }
+      return { summary: tr('The verse on the screens is now in {id}', { id: t.id }) }
     }
   },
   {
@@ -437,7 +448,7 @@ export const outputActions: ActionSpec[] = [
     args: object({}),
     async run(_a, env) {
       const shown = await env.ctx.invoke('program:identifyScreens')
-      return { summary: shown ? `Showed the number and name on ${shown} monitor${shown === 1 ? '' : 's'}` : 'No monitor to show it on', link: outputLink }
+      return { summary: shown ? trn(shown, 'Showed the number and name on {n} monitor', 'Showed the number and name on {n} monitors') : tr('No monitor to show it on'), link: outputLink() }
     }
   },
   {
@@ -453,7 +464,7 @@ export const outputActions: ActionSpec[] = [
       const before = new Set((await R.outputs(env)).map((o) => o.id))
       const outputs = await env.ctx.invoke('program:setupScreens')
       for (const o of outputs) if (!before.has(o.id)) remember(env, 'output', o.id, null)
-      return { summary: 'Set up the Stage, Confidence monitor, Livestream and Audience screens', data: { outputs: outputs.map((o) => ({ id: o.id, name: o.name, role: o.role ?? 'audience' })) }, link: outputLink }
+      return { summary: tr('Set up the Stage, Confidence monitor, Livestream and Audience screens'), data: { outputs: outputs.map((o) => ({ id: o.id, name: o.name, role: o.role ?? 'audience' })) }, link: outputLink() }
     }
   },
   {
@@ -479,12 +490,12 @@ export const outputActions: ActionSpec[] = [
         const display = await freeDisplay(env, a.displayId, null, a.target)
         const made = await env.ctx.invoke('program:addOutput', String(a.name), display.id, a.target === undefined ? {} : { target: targetFrom(a.target) })
         remember(env, 'output', made.id, null)
-        return { summary: `Added the screen ${q(made.name)} on ${display.label} (${targetText(made.target)})`, data: { outputId: made.id, target: made.target ?? null }, link: outputLink }
+        return { summary: tr('Added the screen {name} on {monitor} ({target})', { name: q(made.name), monitor: display.label, target: targetText(made.target) }), data: { outputId: made.id, target: made.target ?? null }, link: outputLink() }
       }
       if (a.target !== undefined) throw new ActionError('target is a part of a monitor: give displayId too.')
       const made = await env.ctx.invoke('program:addOutput', String(a.name), null, { windowed: true, ...(a.size === undefined ? {} : { size: buildSize(a.size) }) })
       remember(env, 'output', made.id, null)
-      return { summary: `Added the placeholder screen ${q(made.name)}`, data: { outputId: made.id }, link: outputLink }
+      return { summary: tr('Added the placeholder screen {name}', { name: q(made.name) }), data: { outputId: made.id }, link: outputLink() }
     }
   },
   {
@@ -509,12 +520,12 @@ export const outputActions: ActionSpec[] = [
       const saved = await env.ctx.invoke('program:updateOutput', before.id, patch)
       const look = typeof a.look === 'string' ? await screenLook(env, a.look) : null
       return {
-        summary: look ? `Gave the screen ${q(saved.name)} the ${q(Object.values(look.named)[0] ?? String(a.look))} look` : `Updated the screen ${q(saved.name)}`,
+        summary: look ? tr('Gave the screen {name} the {name2} look', { name: q(saved.name), name2: q(Object.values(look.named)[0] ?? String(a.look)) }) : tr('Updated the screen {name}', { name: q(saved.name) }),
         data: {
           output: saved,
           ...(look ? { look: look.named, ...(look.unmatched.length ? { leftAsItWas: look.unmatched } : {}) } : {})
         },
-        link: outputLink
+        link: outputLink()
       }
     }
   },
@@ -532,7 +543,7 @@ export const outputActions: ActionSpec[] = [
       const look = await savedLook(env, a.lookId)
       remember(env, 'looks', 'looks', await env.ctx.invoke('program:looks'))
       await env.ctx.invoke('program:applyLook', look.id)
-      return { summary: `Switched the screens to the look ${q(look.name)}`, link: outputLink }
+      return { summary: tr('Switched the screens to the look {name}', { name: q(look.name) }), link: outputLink() }
     }
   },
   {
@@ -546,7 +557,7 @@ export const outputActions: ActionSpec[] = [
     async run(a, env) {
       remember(env, 'looks', 'looks', await env.ctx.invoke('program:looks'))
       const look = await env.ctx.invoke('program:newLook', String(a.name))
-      return { summary: `Saved the screens as the look ${q(look.name)}`, data: { look }, link: outputLink }
+      return { summary: tr('Saved the screens as the look {name}', { name: q(look.name) }), data: { look }, link: outputLink() }
     }
   },
   {
@@ -587,7 +598,7 @@ export const outputActions: ActionSpec[] = [
       } else if (next.name === look.name) throw new ActionError('Nothing to change: give a name, or an outputId with what to change on it.')
       remember(env, 'looks', 'looks', await env.ctx.invoke('program:looks'))
       const saved = await env.ctx.invoke('program:saveLook', next)
-      return { summary: `Updated the look ${q(saved.name)}`, data: { look: saved }, link: outputLink }
+      return { summary: tr('Updated the look {name}', { name: q(saved.name) }), data: { look: saved }, link: outputLink() }
     }
   },
   {
@@ -599,13 +610,13 @@ export const outputActions: ActionSpec[] = [
     ipc: ['program:removeLook'],
     args: object({ lookId: id('Saved look, by id or name') }),
     async describeCall(a, env) {
-      return `Remove the look ${q((await savedLook(env, a.lookId)).name)}`
+      return tr('Remove the look {name}', { name: q((await savedLook(env, a.lookId)).name) })
     },
     async run(a, env) {
       const look = await savedLook(env, a.lookId)
       remember(env, 'looks', 'looks', await env.ctx.invoke('program:looks'))
       await env.ctx.invoke('program:removeLook', look.id)
-      return { summary: `Removed the look ${q(look.name)}` }
+      return { summary: tr('Removed the look {name}', { name: q(look.name) }) }
     }
   },
   {
@@ -617,7 +628,7 @@ export const outputActions: ActionSpec[] = [
     ipc: ['program:removeOutput'],
     args: object({ outputId: id('Screen') }),
     async describeCall(a, env) {
-      return `Remove the screen ${q((await R.output(env, a.outputId)).name)}`
+      return tr('Remove the screen {name}', { name: q((await R.output(env, a.outputId)).name) })
     },
     async run(a, env) {
       const output = await R.output(env, a.outputId)
@@ -626,7 +637,7 @@ export const outputActions: ActionSpec[] = [
       // The saved looks lose the screen with it. Undo puts the screen back first (the newest change is undone first), then the looks that held it.
       remember(env, 'looks', 'looks', looks)
       remember(env, 'output', output.id, clone(output), true)
-      return { summary: `Removed the screen ${q(output.name)}` }
+      return { summary: tr('Removed the screen {name}', { name: q(output.name) }) }
     }
   },
   {
@@ -645,7 +656,7 @@ export const outputActions: ActionSpec[] = [
       }
       remember(env, 'settings', 'display.displayId', { display: { displayId: env.ctx.settings().display.displayId } })
       await env.ctx.invoke('program:setDisplay', (a.displayId as number | null) ?? null)
-      return { summary: a.displayId === null ? 'The output picks its monitor itself' : `The output uses display ${String(a.displayId)}` }
+      return { summary: a.displayId === null ? tr('The output picks its monitor itself') : tr('The output uses display {displayId}', { displayId: String(a.displayId) }) }
     }
   }
 ]

@@ -7,8 +7,10 @@
  * used to be "Sermon history" here and "Keep sermon history" in Settings while
  * every menu said "Transcript history".
  */
+import { appLocale, tr, trn, trx } from '@shared/i18n'
+import { shownRef } from '@shared/book-name'
 import React, { useCallback, useEffect, useState } from 'react'
-import type { Id, TranscriptSession , TranscriptExportFormat } from '@shared/types'
+import type { AiNote, Id, TranscriptSession , TranscriptExportFormat } from '@shared/types'
 import { useStore } from '@/store'
 import { useAiEntitlement } from '@/hooks/useEntitlement'
 import { LockBadge, LockNote } from '@/components/Locked'
@@ -21,6 +23,13 @@ interface SessionRow {
   title: string
   startedAt: number
   lines: number
+}
+
+const NOTE_TYPE: Record<AiNote['type'], string> = {
+  get point() { return tr('point') },
+  get quote() { return tr('quote') },
+  get application() { return trx('sermon note', 'application') },
+  get summary() { return tr('summary') }
 }
 
 export const TranscriptHistoryModal: React.FC = () => {
@@ -104,9 +113,9 @@ export const TranscriptHistoryModal: React.FC = () => {
     async (id: Id, format: TranscriptExportFormat) => {
       try {
         const res = await window.autosermon['transcribe:exportSession'](id, format)
-        if (!res.canceled && res.path) push('success', `Exported to ${res.path}`)
+        if (!res.canceled && res.path) push('success', tr('Exported to {path}', { path: res.path }))
       } catch (err) {
-        push('error', `Export failed. ${err instanceof Error ? err.message : ''}`.trim())
+        push('error', tr('Export failed. {reason}', { reason: err instanceof Error ? err.message : '' }).trim())
       }
     },
     [push]
@@ -123,9 +132,9 @@ export const TranscriptHistoryModal: React.FC = () => {
         // were showing for the one just deleted is not that fresh session's
         // — the same clearing "+ New session" does.
         if (live) useStore.setState({ transcript: [], detections: [], aiNotes: [], requests: [] })
-        push('info', `“${row.title}” deleted.`)
+        push('info', tr('“{title}” deleted.', { title: row.title }))
       } catch (err) {
-        push('error', `Could not delete that transcript. ${err instanceof Error ? err.message : ''}`.trim())
+        push('error', tr('Could not delete that transcript. {reason}', { reason: err instanceof Error ? err.message : '' }).trim())
       }
     },
     [push]
@@ -149,12 +158,12 @@ export const TranscriptHistoryModal: React.FC = () => {
       try {
         const slides = await window.autosermon['ai:recapSlides'](row.id)
         if (slides.length === 0) return
-        const name = `${row.title} recap`
+        const name = tr('{title} recap', { title: row.title })
         const saved = await createItem({ name, kind: 'presentation', slides, playlistId: null })
-        const folder = useStore.getState().folders.find((f) => f.id === saved.folderId)?.name ?? 'Presentations'
-        push('success', `Saved “${name}” to ${folder}.`)
+        const folder = useStore.getState().folders.find((f) => f.id === saved.folderId)?.name ?? tr('Presentations')
+        push('success', tr('Saved “{name}” to {folder}.', { name, folder }))
       } catch (err) {
-        push('error', `Could not make recap slides. ${err instanceof Error ? err.message : ''}`.trim())
+        push('error', tr('Could not make recap slides. {reason}', { reason: err instanceof Error ? err.message : '' }).trim())
       } finally {
         setRecapping(false)
       }
@@ -170,14 +179,14 @@ export const TranscriptHistoryModal: React.FC = () => {
         open={open}
         onClose={close}
         width={720}
-        title="Transcript history"
+        title={tr('Transcript history')}
         bodyPadding="0"
         footer={
           <>
             {selected && (
               <>
                 <Button variant="danger" onClick={() => setConfirmDelete(selected)}>
-                  Delete
+                  {tr('Delete')}
                 </Button>
                 <span className="spacer" />
                 <Button
@@ -186,38 +195,38 @@ export const TranscriptHistoryModal: React.FC = () => {
                   onClick={() => void recap(selected)}
                 >
                   {recapping ? <Spinner /> : null}
-                  Recap slides
+                  {tr('Recap slides')}
                   <LockBadge gate={recapGate} />
                 </Button>
                 <Button
                   onClick={(e) =>
                     openUnder(e, [
                       {
-                        label: 'Service summary (.md)',
+                        label: tr('Service summary (.md)'),
                         // Pro. Main refuses and says why on any other plan, so
                         // the item is offered rather than hidden.
                         onSelect: () => void exportSession(selected.id, 'summary')
                       },
                       { sep: true },
-                      { label: 'Plain text (.txt)', onSelect: () => void exportSession(selected.id, 'txt') },
-                      { label: 'Subtitles (.srt)', onSelect: () => void exportSession(selected.id, 'srt') },
-                      { label: 'Data (.json)', onSelect: () => void exportSession(selected.id, 'json') }
+                      { label: tr('Plain text (.txt)'), onSelect: () => void exportSession(selected.id, 'txt') },
+                      { label: tr('Subtitles (.srt)'), onSelect: () => void exportSession(selected.id, 'srt') },
+                      { label: tr('Data (.json)'), onSelect: () => void exportSession(selected.id, 'json') }
                     ])
                   }
                 >
-                  Export ▾
+                  {tr('Export ▾')}
                 </Button>
               </>
             )}
-            <Button onClick={close} title="Close (Esc)">
-              Close
+            <Button onClick={close} title={tr('Close (Esc)')}>
+              {tr('Close')}
             </Button>
           </>
         }
       >
         {!keepHistory ? (
           <div className={s.histEmpty}>
-            <p className={s.copy}>Transcript history is turned off</p>
+            <p className={s.copy}>{tr('Transcript history is turned off')}</p>
             <Button
               variant="primary"
               onClick={() => {
@@ -225,7 +234,7 @@ export const TranscriptHistoryModal: React.FC = () => {
                 close()
               }}
             >
-              Open transcription settings
+              {tr('Open transcription settings')}
             </Button>
           </div>
         ) : (
@@ -234,20 +243,20 @@ export const TranscriptHistoryModal: React.FC = () => {
               {loading && (
                 <div className={s.busyRow}>
                   <Spinner />
-                  Loading…
+                  {tr('Loading…')}
                 </div>
               )}
               {!loading && error && (
                 <div className={s.errorBox} style={{ margin: 8 }}>
                   <span style={{ flex: 1 }}>{error}</span>
                   <Button size="xs" onClick={() => setReload((n) => n + 1)}>
-                    Retry
+                    {tr('Retry')}
                   </Button>
                 </div>
               )}
               {!loading && !error && rows.length === 0 && (
                 <div className={s.palState}>
-                  <span>No transcripts yet</span>
+                  <span>{tr('No transcripts yet')}</span>
                 </div>
               )}
               {rows.map((r) => (
@@ -255,12 +264,12 @@ export const TranscriptHistoryModal: React.FC = () => {
                   key={r.id}
                   type="button"
                   className={cx(s.sessRow, r.id === selectedId && s.sessRowOn)}
-                  title={new Date(r.startedAt).toLocaleString()}
+                  title={new Date(r.startedAt).toLocaleString(appLocale())}
                   onClick={() => setSelectedId(r.id)}
                 >
                   <span className={s.sessTitle}>{r.title}</span>
                   <span className={s.sessMeta}>
-                    {relativeDate(r.startedAt)} · {r.lines} line{r.lines === 1 ? '' : 's'}
+                    {relativeDate(r.startedAt)} · {trn(r.lines, '{n} line', '{n} lines')}
                   </span>
                 </button>
               ))}
@@ -270,12 +279,12 @@ export const TranscriptHistoryModal: React.FC = () => {
               {detailBusy && (
                 <div className={s.busyRow}>
                   <Spinner />
-                  Loading…
+                  {tr('Loading…')}
                 </div>
               )}
               {!detailBusy && !detail && rows.length > 0 && (
                 <div className={s.palState}>
-                  <span>Select a transcript</span>
+                  <span>{tr('Select a transcript')}</span>
                 </div>
               )}
               {showRecapLock && !recapGate.allowed ? <LockNote gate={recapGate} /> : null}
@@ -285,17 +294,17 @@ export const TranscriptHistoryModal: React.FC = () => {
                     <div style={{ minWidth: 0 }}>
                       <div style={{ fontWeight: 500 }}>{detail.title}</div>
                       <div className={s.sessMeta}>
-                        {new Date(detail.startedAt).toLocaleString()}
-                        {detail.endedAt ? ` · ${ms(Math.round((detail.endedAt - detail.startedAt) / 1000))}` : ' · in progress'}
+                        {new Date(detail.startedAt).toLocaleString(appLocale())}
+                        {detail.endedAt ? ` · ${ms(Math.round((detail.endedAt - detail.startedAt) / 1000))}` : ` · ${tr('in progress')}`}
                       </div>
                     </div>
                     <Badge mono>
-                      {detail.lines.length} lines
+                      {trn(detail.lines.length, '{n} lines', '{n} lines')}
                     </Badge>
                   </div>
 
                   {detail.lines.length === 0 && (
-                    <div className={`${s.noteBox} ${s.noteBoxDashed}`}>No speech recorded</div>
+                    <div className={`${s.noteBox} ${s.noteBoxDashed}`}>{tr('No speech recorded')}</div>
                   )}
 
                   <div>
@@ -309,7 +318,7 @@ export const TranscriptHistoryModal: React.FC = () => {
 
                   {detail.detections.length > 0 && (
                     <>
-                      <div className={s.sectionLabel}>Detected scripture</div>
+                      <div className={s.sectionLabel}>{tr('Detected scripture')}</div>
                       <div className={s.stack}>
                         {detail.detections.map((d) => (
                           <div key={d.id} className={s.detRow}>
@@ -317,7 +326,7 @@ export const TranscriptHistoryModal: React.FC = () => {
                               className={s.palDot}
                               style={{ background: d.kind === 'direct' ? 'var(--success)' : 'var(--warning)' }}
                             />
-                            <span style={{ fontWeight: 500 }}>{d.ref}</span>
+                            <span style={{ fontWeight: 500 }}>{shownRef(d.ref, d.verses)}</span>
                             <span style={{ flex: 1, color: 'var(--fg-subtle)' }} className="truncate">
                               {d.sourceText}
                             </span>
@@ -332,11 +341,11 @@ export const TranscriptHistoryModal: React.FC = () => {
 
                   {detail.notes.length > 0 && (
                     <>
-                      <div className={s.sectionLabel}>AI notes</div>
+                      <div className={s.sectionLabel}>{tr('AI notes')}</div>
                       <div className={s.stack}>
                         {detail.notes.map((n) => (
                           <div key={n.id} className={s.detRow}>
-                            <Badge mono>{n.type}</Badge>
+                            <Badge mono>{NOTE_TYPE[n.type]}</Badge>
                             <span style={{ flex: 1 }}>{n.text}</span>
                           </div>
                         ))}
@@ -352,9 +361,9 @@ export const TranscriptHistoryModal: React.FC = () => {
 
       <ConfirmDialog
         open={confirmDelete !== null}
-        title={`Delete “${confirmDelete?.title ?? ''}”?`}
+        title={tr('Delete “{name}”?', { name: confirmDelete?.title ?? '' })}
         danger
-        confirmLabel="Delete"
+        confirmLabel={tr('Delete')}
         onConfirm={() => {
           if (confirmDelete) void deleteSession(confirmDelete)
         }}

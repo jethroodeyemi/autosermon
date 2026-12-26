@@ -6,20 +6,25 @@
  * pipeline, AI notes and voice commands. Audio capture stays in the renderer;
  * this service only ever receives text or PCM that the renderer pushes.
  */
+import { tr } from '../../../shared/i18n'
 import { makeId } from '../../../shared/defaults'
+import { baseLanguage, sermonLanguage } from '../../../shared/languages'
+import { plainStops, spaced, unspaced } from '../../../shared/words'
+import { heardInEnglish, mayBecome, setHeardLanguage, withoutJoins } from '../bible/spoken'
 import { detectGpu } from './gpu'
-import { createDetector, type Detector } from './detect'
+import { createDetector, normaliseNumberWords, type Detector } from './detect'
 import { createNotes, type NotesEngine } from './notes'
 import { createSessionStore, type SessionStore } from './sessions'
 import { e2eOpenDialog, openDialogRequest } from '../library'
+import { asAsked } from './asked'
 import { createVoiceCommands, type VoiceCommands } from './voice'
-import { createRequests, type Requests } from './requests'
+import { createRequests, type AskedWords, type Requests } from './requests'
 import { createReadingFollower, type ReadingFollower } from './reading'
 import { createVersionFollower, type VersionFollower } from './version-named'
 import { dialog } from 'electron'
 import { appendFileSync } from 'node:fs'
 import { stat } from 'node:fs/promises'
-import { TARGET_RATE, anyLocalModelRunnable, benchmarkLocalModel, createDriver, installLocalModel, listLocalModels, removeLocalModel, engineInstallable, installLocalEngine, localEngine, pcm16Rms, testRemote, type DriverHost, type TranscriptionDriver, recommendedLocalModel, resolveModelId } from './modes'
+import { TARGET_RATE, anyLocalModelRunnable, benchmarkLocalModel, createDriver, installLocalModel, listLocalModels, removeLocalModel, engineInstallable, installLocalEngine, localEngine, localModelRunnable, localModelToRun, pcm16Rms, testRemote, type DriverHost, type TranscriptionDriver, recommendedLocalModel, resolveModelId } from './modes'
 import { createModelSetup, type ModelSetupController } from './auto-model'
 import { QUIT_TIMEOUT_MS, endEngines } from './nvidia/engines'
 import { log } from '../../log'
@@ -56,6 +61,7 @@ let session: TranscriptSession | null = null
 let status: TranscriptionStatus = { state: 'idle', mode: 'local', elapsed: 0, level: 0 }
 /** The speech model a new install fetches by itself (auto-model.ts). */
 let modelSetup: ModelSetupController | null = null
+let unsubscribeLanguage: (() => void) | null = null
 /**
  * A Start waiting for that download, and which one: Stop, or a later Start in
  * another mode, moves the ticket on and the waiting one then does nothing.
@@ -86,7 +92,7 @@ let lastResultAt = 0
 let meter = 0
 
 const ctxOrThrow = (): ServiceContext => {
-  if (!ctxRef) throw new Error('Transcription service is not registered yet.')
+  if (!ctxRef) throw new Error(tr('Transcription service is not registered yet.'))
   return ctxRef
 }
 
@@ -95,7 +101,9 @@ const ctxOrThrow = (): ServiceContext => {
 const pad2 = (value: number): string => String(value).padStart(2, '0')
 
 const sessionTitle = (at: Date): string =>
-  `Service ${at.getFullYear()}-${pad2(at.getMonth() + 1)}-${pad2(at.getDate())} ${pad2(at.getHours())}:${pad2(at.getMinutes())}`
+  tr('Service {date}', {
+    date: `${at.getFullYear()}-${pad2(at.getMonth() + 1)}-${pad2(at.getDate())} ${pad2(at.getHours())}:${pad2(at.getMinutes())}`
+  })
 
 const blankSession = (): TranscriptSession => {
   const now = new Date()
@@ -125,6 +133,7 @@ const ensureSession = (): TranscriptSession => {
     detector?.reset()
     recentFinals = []
     notes?.reset()
+    reading?.reset()
     requests?.reset()
     requestLine = null
     resetLineState()
@@ -258,6 +267,55 @@ const emitLine = (line: TranscriptLine): void => {
 }
 
 /**
+ * Words as everything that listens for a reference, a request or a quotation
+ * reads them: a reference said in the service's own language in English, and
+ * Chinese and Japanese with their words apart (bible/spoken.ts,
+ * shared/words.ts). An English service's words come back as they are.
+ */
+const asRead = (text: string): string => {
+  setHeardLanguage(ctxRef ? sermonLanguage(ctxRef.settings()) : undefined)
+  return spaced(plainStops(heardInEnglish(text)))
+}
+
+/**
+ * Words as the rules for what the room asks for read them: "¿podemos tener
+ * Romanos 8?" as "can we have Romans 8" (asked.ts).
+ */
+const asRequested = (text: string): string => {
+  setHeardLanguage(ctxRef ? sermonLanguage(ctxRef.settings()) : undefined)
+  return asAsked(text)
+}
+
+const sameWords = (text: string): string => withoutJoins(text).replace(/\s+/g, '')
+/** The same of a sentence from those rules, which has lost its capitals and stops. */
+const bareWords = (text: string): string =>
+  normaliseNumberWords(withoutJoins(text)).toLowerCase().replace(/[^\p{L}\p{M}\p{N}]+/gu, '')
+
+const heardLately = (): string[] => [...recentFinals.map((l) => l.text), ...(activeLine ? [activeLine.text] : [])]
+
+/**
+ * What was said, for words that came back from `asRead`: "Juan capítulo tres,
+ * versículo dieciséis", not the English it was read as. The fewest sentences
+ * of the last few paragraphs that hold it. `readAs` and `same` are how the
+ * words were read and how two of them are compared.
+ */
+const asSaid = (read: string, paragraphs = heardLately(), readAs = asRead, same = sameWords): string => {
+  const shown = unspaced(withoutJoins(read))
+  if (!read || paragraphs.every((text) => readAs(text) === text)) return shown
+  const wanted = same(read)
+  const sentences = paragraphs.flatMap((text) => text.split(/(?<=[.!?…])\s+|(?<=[。！？])/).filter(Boolean))
+  for (let count = 1; count <= Math.min(6, sentences.length); count += 1) {
+    for (let from = sentences.length - count; from >= 0; from -= 1) {
+      const said = sentences.slice(from, from + count).join(' ')
+      if (same(readAs(said)).includes(wanted)) return said
+    }
+  }
+  // Longer than that: all that was heard.
+  const whole = paragraphs.join(' ')
+  return same(readAs(whole)).includes(wanted) ? whole : shown
+}
+
+/**
  * A paragraph the recogniser has settled on, handed to everything that reads.
  *
  * One entry per paragraph, replaced as that paragraph grows rather than added
@@ -274,7 +332,7 @@ const scanParagraph = (id: string, paragraph: string, added: string, heardAt?: n
   recentFinals = [...kept, { id, at, text }]
     .filter((l) => at - l.at < DETECT_WINDOW_MS)
     .slice(-DETECT_PARAGRAPHS)
-  const forDetector = recentFinals.map((l) => l.text).join(' ')
+  const forDetector = asRead(recentFinals.map((l) => l.text).join(' '))
   const fresh = added.replace(/\s+/g, ' ').trim()
   /*
    * A version named in these words first, so a reference in the same breath
@@ -285,7 +343,7 @@ const scanParagraph = (id: string, paragraph: string, added: string, heardAt?: n
   detector?.onFinalLine(forDetector, heardAt)
   const shows = showsNow()
   // The reading up followed on, before the requests read "next verse" out of the same words.
-  reading?.hear(id, text, true, heardAt)
+  reading?.hear(id, asRead(text), true, heardAt)
   /*
    * And what the room asked the desk for, out of the same window.
    *
@@ -293,7 +351,12 @@ const scanParagraph = (id: string, paragraph: string, added: string, heardAt?: n
    * paragraph is handed over again every time it grows, and a request read
    * twice moves the screens twice. See requests/grammar.ts.
    */
-  if (requests?.observe(id, forDetector, fresh, heardAt)) requestLine = id
+  const asked: AskedWords = {
+    window: asRequested(recentFinals.map((l) => l.text).join(' ')),
+    fresh: asRequested(fresh),
+    said: (heard) => asSaid(heard, heardLately(), asRequested, bareWords)
+  }
+  if (requests?.observe(id, forDetector, asRead(fresh), heardAt, asked)) requestLine = id
   movedOn(shows)
   if (fresh) notes?.push(fresh)
 }
@@ -476,7 +539,7 @@ const handleResult = (text: string, final: boolean, atSeconds?: number, heardAt?
      * seconds later says nothing new.
      */
     if (clean) trace('feed-unsettled', { text: line.text.slice(-90), quiet })
-    if (clean) detector?.onProvisionalLine(line.text, line.heardAt, quiet)
+    if (clean) detector?.onProvisionalLine(asRead(line.text), line.heardAt, quiet, mayBecome(line.text))
     /*
      * And the reading up followed on the same words: a verse is read in a few
      * seconds, and waiting for them to settle put each one up as the reader
@@ -484,7 +547,7 @@ const handleResult = (text: string, final: boolean, atSeconds?: number, heardAt?
      */
     if (clean) {
       const shows = showsNow()
-      reading?.hear(line.id, line.text, false, line.heardAt)
+      reading?.hear(line.id, asRead(line.text), false, line.heardAt)
       movedOn(shows)
     }
     return
@@ -495,7 +558,7 @@ const handleResult = (text: string, final: boolean, atSeconds?: number, heardAt?
    * case the room has been answered once and must not be answered twice.
    */
   const shows = showsNow()
-  if (requestLine !== line.id && voice?.handle(clean)) {
+  if (requestLine !== line.id && voice?.handle(asRequested(clean))) {
     movedOn(shows)
     return
   }
@@ -533,8 +596,10 @@ const handleResult = (text: string, final: boolean, atSeconds?: number, heardAt?
   scanParagraph(line.id, committed || clean, clean, line.heardAt)
 }
 
-const onDetection = (detection: Detection): void => {
+const onDetection = (found: Detection): void => {
   const ctx = ctxRef
+  const said = asSaid(found.sourceText)
+  const detection = said === found.sourceText ? found : { ...found, sourceText: said }
   trace('detector-said', { ref: detection.ref, kind: detection.kind })
   if (!ctx) return
   // The session keeps every detection, whatever the search-history switch says:
@@ -605,6 +670,28 @@ const cancelWaiting = (): void => {
   modelSetup?.setWaiting(false)
 }
 
+/** The language the running engine was started in, which it keeps until it stops. */
+let drivenIn = ''
+/** A list stepped through with the arrow keys comes to rest before the engine is started again for it. */
+const LANGUAGE_SETTLES_MS = 1_000
+let languageTimer: NodeJS.Timeout | null = null
+
+/** Starts the engine again, in the same session, once the sermon is in another language than it is listening for. */
+const followLanguage = (): void => {
+  if (languageTimer) clearTimeout(languageTimer)
+  languageTimer = setTimeout(() => {
+    languageTimer = null
+    const running = driver
+    if (!running || !ctxRef || status.state !== 'listening' || baseLanguage(sermonLanguage(ctxRef.settings())) === drivenIn) return
+    log.info(`transcription: the sermon is in another language than ${drivenIn}; starting the engine again`)
+    finaliseActiveLine()
+    void stopDriver()
+      .then(() => start(running.mode))
+      // Published and said by start.
+      .catch(() => undefined)
+  }, LANGUAGE_SETTLES_MS)
+}
+
 const start = async (mode?: TranscriptionMode): Promise<void> => {
   const ctx = ctxOrThrow()
   const target = mode ?? ctx.settings().transcription.mode
@@ -629,14 +716,16 @@ const start = async (mode?: TranscriptionMode): Promise<void> => {
    * and returns now, because Auto is awaiting it before it can begin the
    * service. After a failed download, pressing Start tries it again.
    */
-  const download = target === 'local' && !driver ? (modelSetup?.pending() ?? null) : null
+  // Not where another model can hear this language meanwhile.
+  const settingUp = target === 'local' && !driver && modelSetup?.current()
+  const download = settingUp && !(await localModelRunnable(ctx, await localModelToRun(ctx))) ? (modelSetup?.pending() ?? null) : null
   if (download) {
     const ticket = ++startTicket
     waitingToStart = true
     modelSetup?.setWaiting(true)
     status = { state: 'starting', mode: target, elapsed: Math.round(elapsedSeconds()), level: 0 }
     publishStatus()
-    ctx.toast('info', 'Transcription starts when the speech model has downloaded.')
+    ctx.toast('info', tr('Transcription starts when the speech model has downloaded.'))
     void download.then(async (ok) => {
       if (ticket !== startTicket) return
       waitingToStart = false
@@ -645,7 +734,7 @@ const start = async (mode?: TranscriptionMode): Promise<void> => {
         // The panel shows the failure with Retry; the toast is for whoever pressed Start.
         status = { state: 'idle', mode: target, elapsed: Math.round(elapsedSeconds()), level: 0 }
         publishStatus()
-        ctx.toast('error', modelSetup?.current()?.message ?? 'Could not download the speech model.')
+        ctx.toast('error', modelSetup?.current()?.message ?? tr('Could not download the speech model.'))
         return
       }
       // A failure here has already been published and said; nobody is awaiting this call.
@@ -659,6 +748,7 @@ const start = async (mode?: TranscriptionMode): Promise<void> => {
   publishStatus()
 
   try {
+    drivenIn = baseLanguage(sermonLanguage(ctx.settings()))
     const next = await createDriver(target, driverHost())
     await next.start()
     driver = next
@@ -741,6 +831,7 @@ const mod: ServiceModule = {
     requests = createRequests(ctx, reading)
     versions = createVersionFollower(ctx)
     modelSetup = createModelSetup(ctx, publishStatus)
+    unsubscribeLanguage = ctx.onSettingsChanged(followLanguage)
     status = { state: 'idle', mode: ctx.settings().transcription.mode, elapsed: 0, level: 0 }
 
     ctx.handle('transcribe:start', async (mode?: TranscriptionMode): Promise<void> => {
@@ -839,7 +930,7 @@ const mod: ServiceModule = {
         session = null
         ensureSession()
         publishStatus()
-        ctx.toast('info', 'Started a new transcript.')
+        ctx.toast('info', tr('Started a new transcript.'))
       }
       await store?.remove(id)
       return { live }
@@ -866,9 +957,10 @@ const mod: ServiceModule = {
     ctx.handle('transcribe:detect', async (text: string): Promise<Detection[]> => {
       if (!detector) return []
       try {
-        return await detector.detectNow(text)
+        const found = await detector.detectNow(asRead(text))
+        return found.map((d) => ({ ...d, sourceText: asSaid(d.sourceText, [text]) }))
       } catch (err) {
-        ctx.toast('error', `Detection failed: ${err instanceof Error ? err.message : String(err)}`)
+        ctx.toast('error', tr('Detection failed: {reason}', { reason: err instanceof Error ? err.message : String(err) }))
         return []
       }
     })
@@ -925,12 +1017,12 @@ const mod: ServiceModule = {
     ctx.handle('transcribe:chooseLocalEngine', async () => {
       const win = ctx.mainWindow()
       const options = {
-        title: 'Locate the speech engine',
+        title: tr('Locate the speech engine'),
         properties: ['openFile' as const],
         filters:
           process.platform === 'win32'
-            ? [{ name: 'Programs', extensions: ['exe'] }]
-            : [{ name: 'All files', extensions: ['*'] }]
+            ? [{ name: tr('Programs'), extensions: ['exe'] }]
+            : [{ name: tr('All files'), extensions: ['*'] }]
       }
       // Under E2E the answer is the one a spec hands in, and what was asked is kept (see e2eOpenDialog).
       const stub = process.env.AUTOSERMON_E2E === '1' ? e2eOpenDialog({ ...openDialogRequest(false), title: options.title }) : null
@@ -945,10 +1037,10 @@ const mod: ServiceModule = {
       try {
         const info = await stat(file)
         if (!info.isFile() || info.size === 0) {
-          return { ...(await localEngine(ctx)), error: 'That file is not a program.' }
+          return { ...(await localEngine(ctx)), error: tr('That file is not a program.') }
         }
       } catch {
-        return { ...(await localEngine(ctx)), error: 'That file could not be read.' }
+        return { ...(await localEngine(ctx)), error: tr('That file could not be read.') }
       }
 
       await ctx.patchSettings({ transcription: { localBinary: file } })
@@ -1010,8 +1102,8 @@ const mod: ServiceModule = {
       const installed = await listLocalModels(ctx).catch(() => [])
       const nothingInstalled = installed.every((m) => !m.installed)
       if (nothingInstalled) {
-        const { modelSpeed, language } = ctx.settings().transcription
-        const wanted = recommendedLocalModel(modelSpeed, false, language)
+        // For English: another language's model takes its place as that language is spoken (localModelWanted).
+        const wanted = recommendedLocalModel(ctx.settings().transcription.modelSpeed)
         if (wanted !== renamed) await ctx.patchSettings({ transcription: { localModel: wanted } })
       }
     }
@@ -1021,6 +1113,10 @@ const mod: ServiceModule = {
 
   async dispose(): Promise<void> {
     cancelWaiting()
+    unsubscribeLanguage?.()
+    unsubscribeLanguage = null
+    if (languageTimer) clearTimeout(languageTimer)
+    languageTimer = null
     modelSetup?.dispose()
     stopTicker()
     await stopDriver({ quitting: true })

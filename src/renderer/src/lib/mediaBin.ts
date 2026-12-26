@@ -8,8 +8,10 @@
  * is hit-tested in arithmetic, and a shelf of several hundred files puts only
  * the rows on screen into the page at all.
  */
+import { tr, trn } from '@shared/i18n'
 import type { MediaPreview } from '@shared/ipc'
 import type { Folder, Id, MediaAsset, MediaFit } from '@shared/types'
+import { folded } from '@shared/words'
 
 /* -------------------------------------------------------------- places */
 
@@ -30,13 +32,13 @@ export const placeKey = (place: BinPlace): string => (place.kind === 'shelf' ? `
 
 /** The header's path to where the grid is: `Shelves ▸ Backgrounds`. */
 export const crumbsFor = (place: BinPlace, folders: readonly Folder[]): string[] => {
-  if (place.kind === 'stock') return ['Stock']
-  if (place.kind === 'inputs') return ['Video inputs']
+  if (place.kind === 'stock') return [tr('Stock')]
+  if (place.kind === 'inputs') return [tr('Video inputs')]
   if (place.kind === 'shelf') {
     const folder = folders.find((f) => f.id === place.id)
-    if (folder) return ['Shelves', folder.name]
+    if (folder) return [tr('Shelves'), folder.name]
   }
-  return ['All media']
+  return [tr('All media')]
 }
 
 /** Back and forward through the places visited, as a file browser's are. */
@@ -86,22 +88,15 @@ export const forgetShelves = (history: PlaceHistory, exists: (id: Id) => boolean
 
 /* -------------------------------------------------------------- filter */
 
-/** Lower case and without accents, so “Église” is found by “eglise”. */
-const fold = (text: string): string =>
-  text
-    .normalize('NFD')
-    .replace(/[̀-ͯ]/g, '')
-    .toLowerCase()
-
 /**
  * The items whose name holds every word of `text`, in their own order. A
  * blank filter hands back the same list, so nothing downstream re-renders.
  */
 export const filterByName = <T>(list: readonly T[], text: string, nameOf: (item: T) => string): readonly T[] => {
-  const words = fold(text).split(/\s+/).filter(Boolean)
+  const words = folded(text).split(/\s+/).filter(Boolean)
   if (words.length === 0) return list
   return list.filter((item) => {
-    const name = fold(nameOf(item))
+    const name = folded(nameOf(item))
     return words.every((w) => name.includes(w))
   })
 }
@@ -124,10 +119,10 @@ export const formatDuration = (seconds: number | null | undefined): string => {
 
 /** The fit a tile is marked with, short enough for a badge; none for Scale to Fill, which is every file's unless chosen. */
 export const FIT_BADGES: Readonly<Partial<Record<MediaFit, string>>> = {
-  contain: 'Fit',
-  fill: 'Stretch',
-  blur: 'Blur',
-  custom: 'Custom'
+  get contain() { return tr('Fit') },
+  get fill() { return tr('Stretch') },
+  get blur() { return tr('Blur') },
+  get custom() { return tr('Custom') }
 }
 
 /* -------------------------------------------------------------- layout */
@@ -392,5 +387,9 @@ export const droppedFiles = (
 /** The warning for folders dropped in with, or instead of, files. */
 export const folderDropWarning = (folders: readonly string[]): string =>
   folders.length === 1
-    ? `${folders[0]} is a folder. Add the files inside it.`
-    : `${folders.length} folders were skipped. Add the files inside them.`
+    ? tr('{folder} is a folder. Add the files inside it.', { folder: folders[0]! })
+    : trn(
+        folders.length,
+        '{n} folder was skipped. Add the files inside it.',
+        '{n} folders were skipped. Add the files inside them.'
+      )

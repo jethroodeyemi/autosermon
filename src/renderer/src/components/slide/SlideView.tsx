@@ -8,11 +8,13 @@
  * CSS transform, which keeps text metrics identical at every size — the reason a
  * 240px thumbnail and a 4K projector agree.
  */
+import { tr } from '@shared/i18n'
 import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { Autofit, Background, Layer, LayerShadow, LookMove, MotionPieces, MotionStep, QrLayer, Rect, Slide, SlideBoxFit, SlideCanvas, TextLayer, TimerLayer } from '@shared/types'
 import { shownLayers } from '@shared/visibility'
 import { autoFontSize, placePage, sizeOf, type PagePlace } from '@shared/sizes'
 import { ENTRANCE_EASING, ENTRANCE_MS, ENTRANCE_RISE, ENTRANCE_STAGGER_MS, ENTRANCE_ZOOM_FROM } from '@shared/entrance'
+import { textLanguage } from '@shared/typesetting'
 import { activeScroll, scrollingText } from '@shared/props'
 import {
   fieldValue,
@@ -694,7 +696,7 @@ const TextLayerView: React.FC<{
     ) : (
       renderHighlighted(words, layer.highlights, layer.style.highlightColor)
     )
-    return <ScrollingText layer={layer} scroll={scroll} scale={scale} autoSize={autoSize} body={body} clock={clock} />
+    return <ScrollingText layer={layer} scroll={scroll} scale={scale} autoSize={autoSize} words={words} body={body} clock={clock} />
   }
   return (
     <StillText
@@ -766,7 +768,7 @@ const StillText: React.FC<{
     scale
   ], layer.style.fontFamily, { defer: deferFit })
 
-  const css = slideTextCss(layer.style, scale)
+  const css = slideTextCss(layer.style, scale, layer.text)
   // Tracking is in ems of the type, so it is set where the size is: on the box it was ems of the box's own 12px.
   const tracking = css.letterSpacing
   const typing = editing && !!onEditText
@@ -774,6 +776,7 @@ const StillText: React.FC<{
   return (
     <div
       ref={boxRef}
+      lang={textLanguage(layer.text)}
       style={{
         ...css,
         letterSpacing: undefined,
@@ -1308,7 +1311,7 @@ const LayerView: React.FC<{
               color: '#a1a1a1'
             }}
           >
-            {layer.kind === 'image' ? 'image' : 'video'}
+            {layer.kind === 'image' ? tr('image') : tr('video')}
           </div>
         )
       }
@@ -1368,7 +1371,7 @@ const QrView: React.FC<{ layer: QrLayer }> = ({ layer }) => {
   if (!qr) {
     return (
       <div style={{ width: '100%', height: '100%', display: 'grid', placeItems: 'center', border: '1px dashed rgba(255,255,255,.5)', color: '#a1a1a1', fontSize: 12 }}>
-        QR code
+        {tr('QR code')}
       </div>
     )
   }

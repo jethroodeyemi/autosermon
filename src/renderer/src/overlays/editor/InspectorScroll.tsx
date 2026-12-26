@@ -5,6 +5,7 @@
  * Writes the layer's `scroll`. Turning it off keeps the settings, so turning
  * it back on brings the ticker back as it was.
  */
+import { tr, trx } from '@shared/i18n'
 import React from 'react'
 import type { ScrollDirection, TextLayer, TextScroll } from '@shared/types'
 import { DEFAULT_SCROLL, FEATHER_MAX, SCROLL_GAP_MAX, SCROLL_SPEED, scrollAxis } from '@shared/props'
@@ -12,11 +13,11 @@ import { cx, Select } from '@/components/ui'
 import s from './editor.module.css'
 import { NumberInput } from './NumberInput'
 
-const DIRECTIONS: Array<[ScrollDirection, string, string]> = [
-  ['left', '←', 'Left'],
-  ['right', '→', 'Right'],
-  ['up', '↑', 'Up'],
-  ['down', '↓', 'Down']
+const directions = (): Array<[ScrollDirection, string, string]> => [
+  ['left', '←', tr('Left')],
+  ['right', '→', tr('Right')],
+  ['up', '↑', tr('Up')],
+  ['down', '↓', tr('Down')]
 ]
 
 export const InspectorScroll: React.FC<{
@@ -30,11 +31,11 @@ export const InspectorScroll: React.FC<{
   return (
     <div className={s.section} data-inspector="scrolling">
       <div className={cx(s.rowBetween, s.secLabel)}>
-        Scrolling
+        {tr('Scrolling')}
         <label className={s.check} style={{ textTransform: 'none', letterSpacing: 0 }}>
           <input
             type="checkbox"
-            aria-label="Scrolling"
+            aria-label={tr('Scrolling')}
             checked={sc.enabled}
             onChange={(e) => set({ enabled: e.target.checked })}
           />
@@ -43,8 +44,8 @@ export const InspectorScroll: React.FC<{
 
       {sc.enabled && (
         <>
-          <div className={s.group} role="group" aria-label="Direction">
-            {DIRECTIONS.map(([value, glyph, title]) => (
+          <div className={s.group} role="group" aria-label={tr('Direction')}>
+            {directions().map(([value, glyph, title]) => (
               <button
                 key={value}
                 type="button"
@@ -60,22 +61,22 @@ export const InspectorScroll: React.FC<{
           </div>
 
           <label className={s.fieldLabel}>
-            Start
+            {trx('noun', 'Start')}
             <Select
               value={sc.start}
-              aria-label="Start"
+              aria-label={trx('noun', 'Start')}
               onChange={(e) => set({ start: e.target.value === 'visible' ? 'visible' : 'auto' })}
               style={{ height: 28 }}
               options={[
-                { value: 'auto', label: 'Off screen' },
-                { value: 'visible', label: 'On screen' }
+                { value: 'auto', label: tr('Off screen') },
+                { value: 'visible', label: tr('On screen') }
               ]}
             />
           </label>
 
           <div className={s.fieldLabel}>
             <div className={s.rowBetween}>
-              Speed
+              {tr('Speed')}
               <span className={s.mono}>{sc.speed}</span>
             </div>
             <input
@@ -84,7 +85,7 @@ export const InspectorScroll: React.FC<{
               max={SCROLL_SPEED.max}
               step={5}
               value={sc.speed}
-              aria-label="Speed"
+              aria-label={tr('Speed')}
               onChange={(e) => set({ speed: Number(e.target.value) }, `scroll-speed:${layer.id}`)}
               style={{ width: '100%' }}
             />
@@ -92,11 +93,11 @@ export const InspectorScroll: React.FC<{
 
           <div className={s.two}>
             <label className={s.fieldLabel}>
-              {sideways ? 'Feather left' : 'Feather top'}
+              {sideways ? tr('Feather left') : tr('Feather top')}
               <NumberInput
                 className={s.numInput}
-                aria-label={sideways ? 'Feather left' : 'Feather top'}
-                title="Percent of the box"
+                aria-label={sideways ? tr('Feather left') : tr('Feather top')}
+                title={tr('Percent of the box')}
                 value={sc.featherStart}
                 min={0}
                 max={FEATHER_MAX}
@@ -105,11 +106,11 @@ export const InspectorScroll: React.FC<{
               />
             </label>
             <label className={s.fieldLabel}>
-              {sideways ? 'Feather right' : 'Feather bottom'}
+              {sideways ? tr('Feather right') : tr('Feather bottom')}
               <NumberInput
                 className={s.numInput}
-                aria-label={sideways ? 'Feather right' : 'Feather bottom'}
-                title="Percent of the box"
+                aria-label={sideways ? tr('Feather right') : tr('Feather bottom')}
+                title={tr('Percent of the box')}
                 value={sc.featherEnd}
                 min={0}
                 max={FEATHER_MAX}
@@ -122,13 +123,13 @@ export const InspectorScroll: React.FC<{
           <div className={s.two}>
             <label className={s.check} style={{ alignSelf: 'end', paddingBottom: 6 }}>
               <input type="checkbox" checked={sc.repeat} onChange={(e) => set({ repeat: e.target.checked })} />
-              Repeat
+              {tr('Repeat')}
             </label>
             <label className={s.fieldLabel}>
-              Gap
+              {tr('Gap')}
               <NumberInput
                 className={s.numInput}
-                aria-label="Gap"
+                aria-label={tr('Gap')}
                 disabled={!sc.repeat}
                 value={sc.gap}
                 min={0}
@@ -147,13 +148,13 @@ export const InspectorScroll: React.FC<{
                   checked={sc.joinLines}
                   onChange={(e) => set({ joinLines: e.target.checked })}
                 />
-                Replace line returns
+                {tr('Replace line returns')}
               </label>
               <label className={s.fieldLabel}>
-                Separator
+                {tr('Separator')}
                 <input
                   className={s.numInput}
-                  aria-label="Separator"
+                  aria-label={tr('Separator')}
                   disabled={!sc.joinLines}
                   maxLength={8}
                   value={sc.separator}

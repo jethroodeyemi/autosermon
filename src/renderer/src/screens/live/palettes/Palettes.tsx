@@ -1,4 +1,5 @@
 /** The palettes beside the pictures and the panel, those open as they were left. */
+import { tr } from '@shared/i18n'
 import React, { useEffect, useLayoutEffect, useRef } from 'react'
 import { useStore } from '@/store'
 import { Button } from '@/components/ui'
@@ -83,25 +84,25 @@ export const Palettes: React.FC<{
   const there = own || view.status === 'connected'
   return (
     <div ref={list} className={css.palettes} data-palettes="">
-      {palette('auto', 'Automatic switching', <AutoPalette />, { actions: go('Rules…', () => settings('Automatic switching')) })}
+      {palette('auto', tr('Automatic switching'), <AutoPalette />, { actions: go(tr('Rules…'), () => settings('Automatic switching')) })}
       {there && (
         <>
-          {palette('transition', 'Transitions', <TransitionPalette />)}
-          {view.keys.map((k, i) => palette(`key${i + 1}`, `Key ${i + 1}`, <KeyPalette index={i} />, { lit: k.onAir }))}
+          {palette('transition', tr('Transitions'), <TransitionPalette />)}
+          {view.keys.map((k, i) => palette(`key${i + 1}`, tr('Key {n}', { n: i + 1 }), <KeyPalette index={i} />, { lit: k.onAir }))}
           {view.dsks.map((k, i) => palette(`dsk${i + 1}`, `DSK ${i + 1}`, <DskPalette index={i} />, { lit: k.onAir }))}
-          {view.super && palette('super', 'Super source', <SuperPalette />)}
-          {view.players.length > 0 && palette('players', 'Media players', <PlayersPalette />)}
-          {view.colors.length > 0 && palette('colors', 'Colors', <ColorsPalette />)}
-          {palette('camera', 'Camera', <CameraPalette />, own ? { actions: go('Inputs…', () => setSettingsPage('inputs', 'Video')) } : {})}
-          {palette('audio', 'Audio', <AudioPalette />, own ? { actions: go('Inputs…', () => setSettingsPage('inputs', 'Audio')) } : {})}
-          {palette('macros', 'Macros', <MacrosPalette />, {
+          {view.super && palette('super', tr('Super source'), <SuperPalette />)}
+          {view.players.length > 0 && palette('players', tr('Media players'), <PlayersPalette />)}
+          {view.colors.length > 0 && palette('colors', tr('Colors'), <ColorsPalette />)}
+          {palette('camera', tr('Camera'), <CameraPalette />, own ? { actions: go(tr('Inputs…'), () => setSettingsPage('inputs', 'Video')) } : {})}
+          {palette('audio', tr('Audio'), <AudioPalette />, own ? { actions: go(tr('Inputs…'), () => setSettingsPage('inputs', 'Audio')) } : {})}
+          {palette('macros', tr('Macros'), <MacrosPalette />, {
             lit: view.macroRunning !== null || view.macroRecording !== null
           })}
-          {(own || view.outs.length > 0) && palette('outputs', 'Outputs', <OutputsPalette />, own ? { actions: go('Settings…', () => setSettingsPage('display')) } : {})}
+          {(own || view.outs.length > 0) && palette('outputs', tr('Outputs'), <OutputsPalette />, own ? { actions: go(tr('Settings…'), () => setSettingsPage('display')) } : {})}
         </>
       )}
-      {palette('recording', 'Recording', <RecordingPalette disk={disk} onRecord={onRecord} />, { lit: recording.on })}
-      {palette('streaming', 'Streaming', <StreamingPalette onStream={onStream} />, { lit: streaming.on })}
+      {palette('recording', tr('Recording'), <RecordingPalette disk={disk} onRecord={onRecord} />, { lit: recording.on })}
+      {palette('streaming', tr('Streaming'), <StreamingPalette onStream={onStream} />, { lit: streaming.on })}
     </div>
   )
 }

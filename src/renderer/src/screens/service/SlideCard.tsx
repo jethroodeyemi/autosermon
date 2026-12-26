@@ -6,10 +6,13 @@
  * here is the chrome around it: selection ring, live outline, slide number,
  * song-section chip and the two quick actions from the design.
  */
+import { tr } from '@shared/i18n'
+import { shownName } from '@/lib/shownName'
 import React from 'react'
 import type { Layer, Slide } from '@shared/types'
 import { makeId } from '@shared/defaults'
-import { sizeOf } from '@shared/sizes'
+import { sizeOf } from '@shared/sizes'
+import { folded } from '@shared/words'
 import { SlideView } from '@/components/slide/SlideView'
 import { copiedLayerId } from '@/lib/theme'
 import { useAssetResolver } from '@/lib/assets'
@@ -29,22 +32,23 @@ export const slideText = (slide: Slide): string =>
     .join('\n')
     .trim()
 
-/** Whether the deck's filter, `q` lowercased, shows a slide: its words, its name or its group. */
+/** Whether the deck's filter, `q` folded (shared/words.ts), shows a slide: its words, its name or its group. */
 export const slideMatches = (slide: Slide, q: string): boolean =>
-  slideText(slide).toLowerCase().includes(q) ||
-  (slide.title ?? '').toLowerCase().includes(q) ||
-  (slide.group ?? '').toLowerCase().includes(q)
+  folded(slideText(slide)).includes(q) ||
+  folded(slide.title ?? '').includes(q) ||
+  folded(shownName(slide.group ?? '')).includes(q)
 
 /** The name shown under a slide's thumbnail: its own label, else its group's, else Timer for a timer slide; none otherwise. */
-export const slideName = (slide: Slide): string => slide.title?.trim() || slide.group || (slide.kind === 'timer' ? 'Timer' : '')
+export const slideName = (slide: Slide): string => slide.title?.trim() || shownName(slide.group ?? '') || (slide.kind === 'timer' ? tr('Timer') : '')
 
 /** A one-line excerpt for the list view and menus. */
 export const slideExcerpt = (slide: Slide): string => {
   const text = slideText(slide).replace(/\s+/g, ' ').trim()
   if (text) return text
-  if (slide.kind === 'timer') return 'Countdown timer'
-  if (slide.kind === 'image' || slide.kind === 'video') return `${slide.kind} slide`
-  return slide.title ?? 'Empty slide'
+  if (slide.kind === 'timer') return tr('Countdown timer')
+  if (slide.kind === 'image') return tr('image slide')
+  if (slide.kind === 'video') return tr('video slide')
+  return slide.title ?? tr('Empty slide')
 }
 
 /**
@@ -142,8 +146,8 @@ const SlideCardView: React.FC<SlideCardProps> = ({
   const name = slideName(slide)
   const off = Boolean(slide.disabled)
   const tip = held
-    ? `Slide ${index + 1}${name ? ` · ${name}` : ''} · hidden while ${held}`
-    : [name, off ? 'Disabled' : ''].filter(Boolean).join(' · ') || undefined
+    ? [tr('Slide {n}', { n: index + 1 }), name, held].filter(Boolean).join(' · ')
+    : [name, off ? tr('Disabled') : ''].filter(Boolean).join(' · ') || undefined
   // The picture inside the frame, in the slide's own shape.
   const picture = width - CARD_FRAME
   const size = sizeOf(slide)
@@ -160,7 +164,7 @@ const SlideCardView: React.FC<SlideCardProps> = ({
       data-slide-held={held ? true : undefined}
       data-slide-disabled={off || undefined}
       tabIndex={0}
-      aria-label={`Slide ${index + 1}${slide.group ? `, ${slide.group}` : ''}${off ? ', disabled' : ''}`}
+      aria-label={[tr('Slide {n}', { n: index + 1 }), shownName(slide.group ?? ''), off ? tr('disabled') : ''].filter(Boolean).join(', ')}
       aria-current={live ? true : undefined}
       // No key handling of its own: Enter, E and Ctrl+E are the screen's (ServiceScreen onKeyDown).
       draggable={draggable}

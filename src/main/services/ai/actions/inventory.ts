@@ -250,6 +250,7 @@ export const STORE_COVERAGE: Record<string, StoreCoverage> = {
   clearAssistant: no('The assistant itself.'),
   runProPresenterSync: by('import_propresenter'),
   cancelProPresenterSync: by('cancel_propresenter_import'),
+  takeLanguage: by('set_setting'),
   refreshServer: by('start_server', 'stop_server'),
   refreshProviders: by('test_ai_provider')
 }

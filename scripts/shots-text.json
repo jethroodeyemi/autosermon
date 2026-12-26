@@ -1,0 +1,211 @@
+{
+ "es": {
+  "bible": "RV1909",
+  "lines": [
+   "Abramos esta mañana la carta a los Romanos.",
+   "Pablo escribe a una iglesia que no conoce.",
+   "No es una promesa de que todo sea bueno.",
+   "Es una promesa de que nada se pierde."
+  ],
+  "overflow": "Sala anexa",
+  "pulpit": "Púlpito",
+  "band": "Banda",
+  "room": "Sala"
+ },
+ "pt": {
+  "bible": "BLIVRE",
+  "lines": [
+   "Vamos abrir nesta manhã a carta aos Romanos.",
+   "Paulo escreve a uma igreja que ainda não conhece.",
+   "Não é uma promessa de que tudo é bom.",
+   "É uma promessa de que nada se perde."
+  ],
+  "overflow": "Salão anexo",
+  "pulpit": "Púlpito",
+  "band": "Banda",
+  "room": "Salão"
+ },
+ "fr": {
+  "bible": "LSG",
+  "lines": [
+   "Ouvrons ce matin la lettre aux Romains.",
+   "Paul écrit à une Église qu’il n’a jamais rencontrée.",
+   "Ce n’est pas la promesse que tout est bon.",
+   "C’est la promesse que rien n’est perdu."
+  ],
+  "overflow": "Salle annexe",
+  "pulpit": "Pupitre",
+  "band": "Groupe",
+  "room": "Salle"
+ },
+ "de": {
+  "bible": "ELB1905",
+  "lines": [
+   "Schlagen wir heute Morgen den Brief an die Römer auf.",
+   "Paulus schreibt an eine Gemeinde, die er noch nie besucht hat.",
+   "Das ist kein Versprechen, dass alles gut ist.",
+   "Es ist ein Versprechen, dass nichts umsonst ist."
+  ],
+  "overflow": "Nebenraum",
+  "pulpit": "Kanzel",
+  "band": "Band",
+  "room": "Saal"
+ },
+ "it": {
+  "bible": "RIV1927",
+  "lines": [
+   "Apriamo stamattina la lettera ai Romani.",
+   "Paolo scrive a una chiesa che non ha mai incontrato.",
+   "Non è la promessa che tutto sia bene.",
+   "È la promessa che nulla va perduto."
+  ],
+  "overflow": "Sala adiacente",
+  "pulpit": "Pulpito",
+  "band": "Band",
+  "room": "Sala"
+ },
+ "nl": {
+  "bible": "SVV",
+  "lines": [
+   "We openen vanmorgen de brief aan de Romeinen.",
+   "Paulus schrijft aan een gemeente die hij nooit heeft ontmoet.",
+   "Dat is geen belofte dat alles goed is.",
+   "Het is een belofte dat niets verloren gaat."
+  ],
+  "overflow": "Nevenzaal",
+  "pulpit": "Preekstoel",
+  "band": "Band",
+  "room": "Zaal"
+ },
+ "pl": {
+  "bible": "UBG",
+  "lines": [
+   "Otwórzmy dziś rano List do Rzymian.",
+   "Paweł pisze do zboru, którego nigdy nie odwiedził.",
+   "To nie jest obietnica, że wszystko jest dobre.",
+   "To obietnica, że nic nie idzie na marne."
+  ],
+  "overflow": "Sala dodatkowa",
+  "pulpit": "Mównica",
+  "band": "Zespół",
+  "room": "Sala"
+ },
+ "ro": {
+  "bible": "VDC1924",
+  "lines": [
+   "Să deschidem în dimineața aceasta la Epistola către Romani.",
+   "Pavel scrie unei biserici pe care nu a întâlnit-o.",
+   "Nu este o promisiune că totul e bine.",
+   "Este o promisiune că nimic nu se pierde."
+  ],
+  "overflow": "Sala anexă",
+  "pulpit": "Amvon",
+  "band": "Trupă",
+  "room": "Sală"
+ },
+ "ru": {
+  "bible": "SYNOD",
+  "lines": [
+   "Откроем сегодня утром Послание к Римлянам.",
+   "Павел пишет церкви, в которой никогда не был.",
+   "Это не обещание, что всё хорошо.",
+   "Это обещание, что ничто не напрасно."
+  ],
+  "overflow": "Второй зал",
+  "pulpit": "Кафедра",
+  "band": "Группа",
+  "room": "Зал"
+ },
+ "ko": {
+  "bible": "KRV",
+  "lines": [
+   "오늘 아침 로마서를 펴 보겠습니다.",
+   "바울은 만난 적 없는 교회에 편지를 씁니다.",
+   "모든 일이 좋다는 약속이 아닙니다.",
+   "헛된 것이 하나도 없다는 약속입니다."
+  ],
+  "overflow": "별관",
+  "pulpit": "강단",
+  "band": "찬양팀",
+  "room": "본당"
+ },
+ "zh": {
+  "bible": "CUVS",
+  "lines": [
+   "今天早上请翻到罗马书。",
+   "保罗写信给一间他从未去过的教会。",
+   "这不是说凡事都好。",
+   "这是应许没有一件事是白费的。"
+  ],
+  "overflow": "副堂",
+  "pulpit": "讲台",
+  "band": "乐队",
+  "room": "会堂"
+ },
+ "ja": {
+  "bible": "KOUGO",
+  "lines": [
+   "今朝はローマ人への手紙を開きましょう。",
+   "パウロは、まだ訪れたことのない教会に書いています。",
+   "すべてが良いという約束ではありません。",
+   "何一つ無駄にならないという約束です。"
+  ],
+  "overflow": "別室",
+  "pulpit": "講壇",
+  "band": "バンド",
+  "room": "会堂"
+ },
+ "vi": {
+  "bible": "VI1934",
+  "lines": [
+   "Sáng nay chúng ta mở thư gửi người Rô-ma.",
+   "Phao-lô viết cho một hội thánh ông chưa từng gặp.",
+   "Đó không phải lời hứa rằng mọi sự đều tốt.",
+   "Đó là lời hứa rằng không điều gì là uổng phí."
+  ],
+  "overflow": "Phòng phụ",
+  "pulpit": "Bục giảng",
+  "band": "Ban nhạc",
+  "room": "Hội trường"
+ },
+ "id": {
+  "bible": "KJV",
+  "lines": [
+   "Mari kita buka surat Roma pagi ini.",
+   "Paulus menulis kepada jemaat yang belum pernah ia temui.",
+   "Itu bukan janji bahwa semuanya baik.",
+   "Itu janji bahwa tidak ada yang sia-sia."
+  ],
+  "overflow": "Ruang tambahan",
+  "pulpit": "Mimbar",
+  "band": "Band",
+  "room": "Ruangan"
+ },
+ "tl": {
+  "bible": "ADB1905",
+  "lines": [
+   "Buksan natin ngayong umaga ang sulat sa mga taga-Roma.",
+   "Sumusulat si Pablo sa iglesyang hindi pa niya nakikilala.",
+   "Hindi ito pangako na lahat ay mabuti.",
+   "Pangako ito na walang nasasayang."
+  ],
+  "overflow": "Overflow room",
+  "pulpit": "Pulpito",
+  "band": "Banda",
+  "room": "Bulwagan"
+ },
+ "sw": {
+  "bible": "KJV",
+  "lines": [
+   "Tufungue barua kwa Warumi asubuhi hii.",
+   "Paulo anaandikia kanisa ambalo hajawahi kukutana nalo.",
+   "Hiyo si ahadi kwamba kila kitu ni chema.",
+   "Ni ahadi kwamba hakuna kinachopotea bure."
+  ],
+  "overflow": "Ukumbi wa ziada",
+  "pulpit": "Mimbari",
+  "band": "Bendi",
+  "room": "Ukumbi",
+  "openIn": "Rejeleo la Biblia"
+ }
+}

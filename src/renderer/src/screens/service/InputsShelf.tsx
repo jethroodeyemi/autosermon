@@ -4,6 +4,8 @@
  * video input layer, beneath the media; Clear video input, or Clear, takes it
  * down.
  */
+import { tr } from '@shared/i18n'
+import { folded } from '@shared/words'
 import React, { useMemo } from 'react'
 import { useStore } from '@/store'
 import { Button, cx, useMenu, useToast } from '@/components/ui'
@@ -17,13 +19,13 @@ export const InputsShelf: React.FC<{ nav: React.ReactNode; filter: string }> = (
   const { push } = useToast()
   const { menu, openAt } = useMenu()
   const live = useMemo(() => ({ inputs: video ?? [], live: true, showMissing: true }), [video])
-  const q = filter.trim().toLowerCase()
+  const q = folded(filter.trim())
   const all = video ?? []
-  const shown = all.filter((v) => !q || v.name.toLowerCase().includes(q))
+  const shown = all.filter((v) => !q || folded(v.name).includes(q))
 
   const show = (id: string): void => {
     void window.autosermon['program:showVideoInput'](id).catch((err: unknown) =>
-      push('error', `Could not show it. ${err instanceof Error ? err.message : ''}`.trim())
+      push('error', tr('Could not show it. {reason}', { reason: err instanceof Error ? err.message : '' }).trim())
     )
   }
 
@@ -33,17 +35,17 @@ export const InputsShelf: React.FC<{ nav: React.ReactNode; filter: string }> = (
       {shown.length === 0 ? (
         <div className={s.dockEmpty}>
           <div>
-            <p className={s.dockEmptyText}>{all.length === 0 ? 'No video inputs yet' : `Nothing matches “${filter.trim()}”`}</p>
+            <p className={s.dockEmptyText}>{all.length === 0 ? tr('No video inputs yet') : tr('Nothing matches “{text}”', { text: filter.trim() })}</p>
             {all.length === 0 && (
               <Button size="xs" onClick={() => setSettingsPage('inputs')}>
-                Settings → Inputs
+                {tr('Settings → Inputs')}
               </Button>
             )}
           </div>
         </div>
       ) : (
         <VideoInputs.Provider value={live}>
-          <div className={cx(s.dockGrid, s.stockGrid)} role="listbox" aria-label="Video inputs" data-inputs-shelf="">
+          <div className={cx(s.dockGrid, s.stockGrid)} role="listbox" aria-label={tr('Video inputs')} data-inputs-shelf="">
             {shown.map((v) => (
               <button
                 key={v.id}
@@ -52,20 +54,20 @@ export const InputsShelf: React.FC<{ nav: React.ReactNode; filter: string }> = (
                 aria-selected={up === v.id}
                 className={cx(s.dockCell, s.stockCell)}
                 data-video-input-tile={v.id}
-                title={`Show ${v.name}`}
+                title={tr('Show {name}', { name: v.name })}
                 onClick={() => show(v.id)}
                 onContextMenu={(e) =>
                   openAt(e, [
-                    { label: 'Show', onSelect: () => show(v.id) },
-                    { label: 'Clear video input', disabled: up === null, onSelect: () => void window.autosermon['program:clearVideoInput']() },
+                    { label: tr('Show'), onSelect: () => show(v.id) },
+                    { label: tr('Clear video input'), disabled: up === null, onSelect: () => void window.autosermon['program:clearVideoInput']() },
                     { sep: true },
-                    { label: 'Settings → Inputs…', onSelect: () => setSettingsPage('inputs') }
+                    { label: tr('Settings → Inputs…'), onSelect: () => setSettingsPage('inputs') }
                   ])
                 }
               >
                 <span className={s.dockThumb} style={{ containerType: 'size' } as React.CSSProperties}>
                   <LiveInput inputId={v.id} fit="cover" />
-                  {up === v.id && <span className={s.stockDuration}>LIVE</span>}
+                  {up === v.id && <span className={s.stockDuration}>{tr('LIVE')}</span>}
                 </span>
                 <span className={s.dockName}>{v.name}</span>
               </button>

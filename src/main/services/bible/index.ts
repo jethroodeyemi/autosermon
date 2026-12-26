@@ -10,11 +10,17 @@
  * Anything expensive (fetching a KJV, building 31,000 vectors) is scheduled
  * from `ready` and reports through toasts.
  */
+import { tr } from '../../../shared/i18n'
+import { refShownIn } from '../../../shared/book-name'
+import { baseLanguage, sermonLanguage } from '../../../shared/languages'
 import { dialog } from 'electron'
 import fs from 'node:fs/promises'
 import path from 'node:path'
 import os from 'node:os'
-import { parseReferences, parseTypedReference } from './parser'
+import { refuseSales } from '../../app-store'
+import { setNumbering } from './books'
+import { formatRef, parseReferences, parseTypedReference, writtenReferences } from './parser'
+import { setHeardLanguage } from './spoken'
 import { BibleStore, normaliseId } from './store'
 import {
   MAX_RESIDENT as MAX_VERSIONS_WARM,
@@ -150,10 +156,65 @@ const applyStoreAnswer = async (
       ctx,
       active,
       id,
-      reason === 'refunded' ? `${id} was refunded and has been removed.` : `${id} is no longer licensed and has been removed.`
+      reason === 'refunded' ? tr('{id} was refunded and has been removed.', { id }) : tr('{id} is no longer licensed and has been removed.', { id })
     )
   }
   if (verdict.refresh.length > 0) translationsChanged(ctx)
+}
+
+/* ------------------------------------------------ the sermon's language */
+
+/** A list stepped through with the arrow keys comes to rest before anything is downloaded. */
+const LANGUAGE_SETTLES_MS = 2_000
+
+let following: Promise<void> | null = null
+let followTimer: NodeJS.Timeout | null = null
+let unsubscribeLanguage: (() => void) | null = null
+
+/**
+ * Puts the default translation in the language the church preaches in.
+ *
+ * The translation that comes with the app is English, so the verses heard in
+ * a Spanish sermon went up in English until somebody thought to look for the
+ * reason in Settings. As the sermon's language changes, the default moves to
+ * a translation in it: one that is installed, else the free one, downloaded.
+ * Once for each change, so a translation picked by hand stays; a download that
+ * failed, which `install` has said, is tried again at the next launch or Start.
+ */
+const follow = async (ctx: ServiceContext, active: BibleStore): Promise<void> => {
+  for (;;) {
+    const language = baseLanguage(sermonLanguage(ctx.settings()))
+    if (language === ctx.settings().bible.language) return
+    // The default comes first, so one already in the language is kept.
+    let id = active.installed().find((t) => baseLanguage(t.language) === language)?.id
+    const free = id ? null : active.freeIn(language)
+    if (free) {
+      id = (await active.install(free)).id
+      dropTextIndex(id)
+      dropIndex(id)
+      translationsChanged(ctx)
+      // Another language was chosen, or a translation picked, while it downloaded.
+      if (language !== baseLanguage(sermonLanguage(ctx.settings())) || language === ctx.settings().bible.language) continue
+    }
+    await ctx.patchSettings({ bible: { language, ...(id ? { defaultTranslation: id } : {}) } })
+    log.info(`bible: the sermon is in ${language}; the default translation is ${ctx.settings().bible.defaultTranslation}`)
+    return
+  }
+}
+
+const followLanguage = (ctx: ServiceContext, active: BibleStore): Promise<void> =>
+  (following ??= follow(ctx, active)
+    .catch((err: unknown) => log.warn('bible: no translation in the sermon’s language yet', err))
+    .finally(() => {
+      following = null
+    }))
+
+/** Reads references against the chapters and verses of the default translation; English ones all go by the King James's. */
+const numberAsDefault = async (ctx: ServiceContext, active: BibleStore): Promise<void> => {
+  const id = ctx.settings().bible.defaultTranslation
+  const doc = await active.load(id)
+  if (id !== ctx.settings().bible.defaultTranslation) return
+  setNumbering(doc && baseLanguage(doc.translation.language || 'en') !== 'en' ? doc.books : null)
 }
 
 /* ------------------------------------------------------------- semantic */
@@ -191,7 +252,7 @@ const mod: ServiceModule = {
       opened = true
     } catch (err) {
       log.error('bible: the translation folder could not be opened', err)
-      ctx.toast('error', 'Could not open the Bible folder.')
+      ctx.toast('error', tr('Could not open the Bible folder.'))
     }
     // Stars left on translations removed before removing took them off; never with the folder unread.
     if (opened) await dropStaleStars(ctx, active).catch((err) => log.warn('bible: stale stars were not cleared', err))
@@ -201,6 +262,38 @@ const mod: ServiceModule = {
       const key = normaliseId(id)
       dropTextIndex(key)
       dropIndex(key)
+    }
+
+    const renumber = (): void => void numberAsDefault(ctx, active).catch((err) => log.warn('bible: the default translation was not read', err))
+
+    let seen = ctx.settings()
+    setHeardLanguage(sermonLanguage(seen))
+    unsubscribeLanguage = ctx.onSettingsChanged((next) => {
+      setHeardLanguage(sermonLanguage(next))
+      const moved = next.bible.defaultTranslation !== seen.bible.defaultTranslation
+      const picked = moved && next.bible.language === seen.bible.language
+      seen = next
+      if (moved) renumber()
+      const language = baseLanguage(sermonLanguage(next))
+      if (language === next.bible.language) return
+      if (picked) {
+        void ctx.patchSettings({ bible: { language } })
+        return
+      }
+      if (followTimer) clearTimeout(followTimer)
+      followTimer = setTimeout(() => void followLanguage(ctx, active), LANGUAGE_SETTLES_MS)
+    })
+
+    if (opened) {
+      void active
+        .repairDownloads()
+        .then((ids) => {
+          for (const id of ids) forget(id)
+          if (ids.length === 0) return
+          renumber()
+          translationsChanged(ctx)
+        })
+        .catch((err) => log.warn('bible: a translation was not repaired', err))
     }
 
     /* ------------------------------------------------------ translations */
@@ -224,7 +317,7 @@ const mod: ServiceModule = {
         // A named source failing is the operator's problem to see; the built-in
         // list failing is ours, so fall back to what is already installed.
         if (sourceUrl && sourceUrl.trim()) throw err instanceof Error ? err : new Error(String(err))
-        ctx.toast('error', 'Could not load the translation list. Check the internet connection.')
+        ctx.toast('error', tr('Could not load the translation list. Check the internet connection.'))
         return active.installed()
       }
     })
@@ -232,12 +325,16 @@ const mod: ServiceModule = {
     ctx.handle('bible:install', async (id: string): Promise<BibleTranslation> => {
       const installed = await active.install(id)
       forget(installed.id)
+      renumber()
       translationsChanged(ctx)
       return installed
     })
 
     /* Checkout opens in the browser; the purchase arrives through the store's next answer. */
-    ctx.handle('bible:buy', async (id: string): Promise<BibleBuyResult> => active.buy(id))
+    ctx.handle('bible:buy', async (id: string): Promise<BibleBuyResult> => {
+      refuseSales()
+      return active.buy(id)
+    })
 
     /*
      * One rule, and Settings and the translations window both follow it: any
@@ -250,7 +347,7 @@ const mod: ServiceModule = {
     ctx.handle('bible:uninstall', async (id: string): Promise<void> => {
       const installed = active.installed()
       if (installed.length <= 1 && installed.some((t) => normaliseId(t.id) === normaliseId(id))) {
-        ctx.toast('warn', 'Install another translation first.')
+        ctx.toast('warn', tr('Install another translation first.'))
         return
       }
 
@@ -268,7 +365,10 @@ const mod: ServiceModule = {
     ctx.handle('bible:importFile', async (paths?: string[]): Promise<BibleTranslation[]> => {
       const imported = await active.importWithDialog(paths)
       for (const translation of imported) forget(translation.id)
-      if (imported.length > 0) translationsChanged(ctx)
+      if (imported.length > 0) {
+        renumber()
+        translationsChanged(ctx)
+      }
       return imported
     })
 
@@ -305,7 +405,7 @@ const mod: ServiceModule = {
         return await runSearch(embedDeps, q, semanticSearch)
       } catch (err) {
         log.error('bible: search failed', err)
-        ctx.toast('error', 'That search could not be completed.')
+        ctx.toast('error', tr('That search could not be completed.'))
         return []
       }
     })
@@ -332,13 +432,13 @@ const mod: ServiceModule = {
     ctx.handle('bible:buildIndex', async (translation: string): Promise<{ ok: boolean; vectors: number }> => {
       const id = active.resolve(translation)
       if (!id || !active.has(id)) {
-        ctx.toast('warn', 'That translation is not installed.')
+        ctx.toast('warn', tr('That translation is not installed.'))
         return { ok: false, vectors: 0 }
       }
       const result = await buildIndex(embedDeps, id, (percent, message) => {
         ctx.toast(percent >= 100 ? 'success' : 'info', message)
       })
-      if (!result.ok) ctx.toast('error', 'Could not prepare verse matching.')
+      if (!result.ok) ctx.toast('error', tr('Could not prepare verse matching.'))
       return result
     })
 
@@ -351,9 +451,9 @@ const mod: ServiceModule = {
      */
     ctx.handle('bible:exportDetections', async (text: string): Promise<SaveDialogResult> => {
       const options = {
-        title: 'Export detected verses',
+        title: tr('Export detected verses'),
         defaultPath: 'detected-verses.txt',
-        filters: [{ name: 'Text', extensions: ['txt'] }]
+        filters: [{ name: tr('Text'), extensions: ['txt'] }]
       }
       let target: string
       if (process.env.AUTOSERMON_E2E === '1') {
@@ -368,10 +468,10 @@ const mod: ServiceModule = {
       }
       try {
         await fs.writeFile(target, text, 'utf8')
-        ctx.toast('success', `Exported to ${path.basename(target)}.`)
+        ctx.toast('success', tr('Exported to {file}.', { file: path.basename(target) }))
         return { canceled: false, path: target }
       } catch (err) {
-        ctx.toast('error', `Export failed: ${err instanceof Error ? err.message : String(err)}`)
+        ctx.toast('error', tr('Export failed: {reason}', { reason: err instanceof Error ? err.message : String(err) }))
         return { canceled: true, path: null }
       }
     })
@@ -393,12 +493,27 @@ const mod: ServiceModule = {
           return []
         }
       },
+      parseWritten: (text: string): VerseRef[] => {
+        try {
+          return writtenReferences(text ?? '')
+        } catch {
+          return []
+        }
+      },
       verses: (translation: string, ref: VerseRef): Verse[] => {
         try {
           return active.verses(translation, ref)
         } catch (err) {
           log.warn('bible: verse lookup failed', err)
           return []
+        }
+      },
+      refShown: (ref: VerseRef, translation?: string): string => {
+        const text = formatRef(ref)
+        try {
+          return refShownIn(text, active.booksOf(translation ?? ctx.settings().bible.defaultTranslation))
+        } catch {
+          return text
         }
       },
       /** The translation a request resolves to is licensed: served a passage at a time, shown with its abbreviation. */
@@ -422,6 +537,7 @@ const mod: ServiceModule = {
       ): Promise<SearchResult[]> =>
         semanticSearch(text, translation, threshold, limit ?? DEFAULT_SEMANTIC_LIMIT),
       warmParaphrase: (): void => {
+        void followLanguage(ctx, active)
         if (!ctx.settings().bible.paraphrase.enabled) return
         const inUse = ctx.settings().bible.defaultTranslation
         /*
@@ -467,7 +583,8 @@ const mod: ServiceModule = {
         // Warm the default translation now, off the hot path: verse lookup is
         // synchronous for its callers, and a cold read mid-sermon would stall.
         // The Bible screen opens on it, so it is wanted at launch anyway.
-        await active.load(ctx.settings().bible.defaultTranslation)
+        await numberAsDefault(ctx, active)
+        void followLanguage(ctx, active)
         /*
          * And its word index, a slice at a time once launch has settled: built
          * by the first search instead, it held this process — and every slide
@@ -512,7 +629,7 @@ const mod: ServiceModule = {
     unsubscribeRevoked =
       ctx.services.account?.onRevoked(() => {
         for (const t of active.licensedInstalled()) {
-          void removeLicensed(ctx, active, t.id, `${t.id} was removed because this computer was signed out.`)
+          void removeLicensed(ctx, active, t.id, tr('{id} was removed because this computer was signed out.', { id: t.id }))
         }
       }) ?? null
   },
@@ -522,6 +639,10 @@ const mod: ServiceModule = {
     checkTimer = null
     if (textWarmTimer) clearTimeout(textWarmTimer)
     textWarmTimer = null
+    if (followTimer) clearTimeout(followTimer)
+    followTimer = null
+    unsubscribeLanguage?.()
+    unsubscribeLanguage = null
     unsubscribeRevoked?.()
     unsubscribeRevoked = null
     const active = store

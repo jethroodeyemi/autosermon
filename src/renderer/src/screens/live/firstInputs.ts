@@ -6,6 +6,7 @@
  * cannot be tried. After that an input is added by hand, there or from an
  * empty key.
  */
+import { tr } from '@shared/i18n'
 import type { AudioInput, VideoInput } from '@shared/types'
 import { makeId } from '@shared/defaults'
 import { MAX_INPUTS } from '@shared/switcher'
@@ -21,7 +22,7 @@ export const withCamera = (video: readonly VideoInput[], camera: InputDeviceOpti
   ...video,
   {
     id: makeId(),
-    name: `Camera ${video.length + 1}`,
+    name: tr('Camera {n}', { n: video.length + 1 }),
     ...inputDeviceOf(camera),
     resolution: 'auto',
     frameRate: 30,
@@ -41,7 +42,7 @@ export const firstInputs = (
   if (found.length === 0) return null
   return {
     video: found.reduce<VideoInput[]>(withCamera, []),
-    audio: inputs.audio.length > 0 || !microphone ? [...inputs.audio] : [{ id: makeId(), name: 'Microphone', device: microphone }]
+    audio: inputs.audio.length > 0 || !microphone ? [...inputs.audio] : [{ id: makeId(), name: tr('Microphone'), device: microphone }]
   }
 }
 

@@ -16,6 +16,7 @@
  * completion. The caller always has the lexical result already, so a slow or
  * failed re-rank degrades to it rather than blocking the operator.
  */
+import { tr } from '../../../shared/i18n'
 import type { SearchResult, Verse } from '../../../shared/types'
 import type { ServiceContext } from '../../context'
 import { log } from '../../log'

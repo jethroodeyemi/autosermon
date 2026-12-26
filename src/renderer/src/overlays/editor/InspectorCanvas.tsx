@@ -3,6 +3,8 @@
  * presentation, or the theme, the prop or the message theme — and the guides
  * that change how the stage behaves.
  */
+import { tr } from '@shared/i18n'
+import { rich } from '@/lib/rich'
 import React from 'react'
 import type { SlideCanvas } from '@shared/types'
 import { SizeSelect } from '@/components/SizePicker'
@@ -31,32 +33,32 @@ export const InspectorCanvas: React.FC<InspectorCanvasProps> = ({
 }) => (
   <>
     <label className={s.fieldLabel}>
-      Size
-      <SizeSelect size="md" screens value={size} onChange={onSize} aria-label="Size" />
+      {tr('Size')}
+      <SizeSelect size="md" screens value={size} onChange={onSize} aria-label={tr('Size')} />
     </label>
 
     <label className={s.check}>
       <input type="checkbox" checked={safeArea} onChange={(e) => onSafeArea(e.target.checked)} />
-      Show safe-area guides
+      {tr('Show safe-area guides')}
     </label>
 
     <label className={s.check}>
       <input type="checkbox" checked={snap} onChange={(e) => onSnap(e.target.checked)} />
-      Snap to grid
+      {tr('Snap to grid')}
     </label>
 
     <label className={s.check}>
       <input type="checkbox" checked={guides} onChange={(e) => onGuides(e.target.checked)} />
-      Snap to slide and objects
+      {tr('Snap to slide and objects')}
     </label>
 
     <div className={s.section}>
-      <div className={s.secLabel}>Stage</div>
+      <div className={s.secLabel}>{tr('Stage')}</div>
       <p className={s.note}>
-        Arrow keys nudge · <span className={s.mono}>Shift</span> for 10×
+        {rich('Arrow keys nudge · {key} for 10×', { key: <span className={s.mono}>Shift</span> })}
       </p>
       <p className={s.note}>
-        Hold <span className={s.mono}>Alt</span> while dragging to move freely
+        {rich('Hold {key} while dragging to move freely', { key: <span className={s.mono}>Alt</span> })}
       </p>
     </div>
   </>

@@ -9,6 +9,8 @@
  * keystroke redraws one thumbnail. The slide being typed in is outlined and
  * kept in view; a click takes the list of words to that slide.
  */
+import { tr } from '@shared/i18n'
+import { shownName } from '@/lib/shownName'
 import React, { useMemo, useRef } from 'react'
 import type { Slide } from '@shared/types'
 import { cx } from '@/components/ui'
@@ -38,14 +40,14 @@ interface TileProps {
 const TileView: React.FC<TileProps> = ({ slide, index, selected, near, groupColor, onPick }) => {
   // Its own resolver, so a picture arriving repaints the tiles that draw it and no others.
   const resolveAsset = useAssetResolver()
-  const label = slide.title || slide.group || ''
+  const label = slide.title || shownName(slide.group ?? '')
   return (
     <button
       type="button"
       className={cx(s.tile, selected && s.tileOn)}
       data-reflow-thumb={slide.id}
       data-selected={selected || undefined}
-      aria-label={`Go to slide ${index + 1}`}
+      aria-label={tr('Go to slide {number}', { number: index + 1 })}
       aria-current={selected || undefined}
       onMouseDown={(e) => e.preventDefault()}
       onClick={() => onPick(index)}

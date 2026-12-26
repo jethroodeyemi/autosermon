@@ -20,18 +20,40 @@ const ROOT = process.cwd()
 /*
  * SHOTS_OUT, SHOTS_SIZE (e.g. 1920x1080) and SHOTS_FULL=1 make the Microsoft
  * Store's set: its screenshots are whole windows, 1366x768 or larger.
+ * SHOTS_SCALE=2 doubles the pixels, and SHOTS_APP_STORE=1 shows the Mac App
+ * Store's copy, for its set: SHOTS_SIZE=1440x900 at 2 is the 2880x1800 it takes.
+ * SHOTS_TEXT names a JSON file (scripts/shots-text.json) for another language, with AUTOSERMON_LANGUAGE:
+ * {"es": {"bible": "RV1909", "lines": [four lines of the sermon],
+ *   "overflow": …, "pulpit": …, "band": …, "room": …}}.
  */
 const OUT = process.env.SHOTS_OUT ? resolve(process.env.SHOTS_OUT) : resolve(ROOT, 'web/public/shots')
 const [W, H] = (process.env.SHOTS_SIZE ?? '1600x1000').split('x').map(Number)
 const FULL = process.env.SHOTS_FULL === '1'
+const SCALE = Number(process.env.SHOTS_SCALE ?? 1)
+const APP_STORE = process.env.SHOTS_APP_STORE === '1'
+const TEXT = process.env.SHOTS_TEXT ? JSON.parse(readFileSync(process.env.SHOTS_TEXT, 'utf8'))[process.env.AUTOSERMON_LANGUAGE] : null
+const BIBLE = TEXT?.bible ?? 'KJV'
 mkdirSync(OUT, { recursive: true })
 
 const userData = mkdtempSync(join(tmpdir(), 'autosermon-site-shots-'))
 const env = { ...process.env }
 delete env.ELECTRON_RUN_AS_NODE
 
+// Electron says which copy it is in process.mas. A required file sets it for
+// the main process; the windows' preload is told in the built file, put back at the end.
+const BUILD = join(ROOT, process.env.AUTOSERMON_E2E_OUT ?? 'out')
+const asAppStore = join(userData, 'as-app-store.cjs')
+const preload = join(BUILD, 'preload/index.js')
+const preloadSource = readFileSync(preload, 'utf8')
+if (APP_STORE) {
+  if (!preloadSource.includes('process.mas === true')) throw new Error('the preload no longer reads process.mas')
+  writeFileSync(asAppStore, "Object.defineProperty(process, 'mas', { value: true })\n")
+  writeFileSync(preload, preloadSource.replace('process.mas === true', 'true'))
+  process.on('exit', () => writeFileSync(preload, preloadSource))
+}
+
 const app = await electron.launch({
-  args: [join(ROOT, process.env.AUTOSERMON_E2E_OUT ?? 'out', 'main/index.js'), '--disable-gpu', '--no-sandbox', `--user-data-dir=${userData}`],
+  args: [...(APP_STORE ? ['-r', asAppStore] : []), join(BUILD, 'main/index.js'), '--disable-gpu', '--no-sandbox', `--user-data-dir=${userData}`],
   env: {
     ...env,
     NODE_ENV: 'test',
@@ -47,17 +69,22 @@ await page.waitForLoadState('domcontentloaded')
 await page.waitForSelector('header', { timeout: 30_000 })
 // 16:10 at 2x: big enough to read, and the proportion the site lays out for.
 await page.setViewportSize({ width: W, height: H })
+// Playwright holds a page at one pixel to one, so more of them are asked for underneath it.
+const cdp = SCALE > 1 ? await page.context().newCDPSession(page) : null
+await cdp?.send('Emulation.setDeviceMetricsOverride', { width: W, height: H, deviceScaleFactor: SCALE, mobile: false })
 
 const store = (fn, arg) => page.evaluate(fn, arg)
 const shot = async (name, clip) => {
   await page.waitForTimeout(500)
-  await page.screenshot({ path: join(OUT, `${name}.png`), ...(clip && !FULL ? { clip } : {}) })
+  const path = join(OUT, `${name}.png`)
+  if (cdp) writeFileSync(path, Buffer.from((await cdp.send('Page.captureScreenshot', { format: 'png' })).data, 'base64'))
+  else await page.screenshot({ path, ...(clip && !FULL ? { clip } : {}) })
   console.log('shot', name)
 }
 
 /* A second screen is called by its monitor's name until it is given one: here, what a church would call it. */
 for (const [i, o] of (await page.evaluate(() => window.autosermon['program:outputs']())).entries()) {
-  if (i === 1) await page.evaluate(([id, name]) => window.autosermon['program:updateOutput'](id, { name }), [o.id, 'Overflow room'])
+  if (i === 1) await page.evaluate(([id, name]) => window.autosermon['program:updateOutput'](id, { name }), [o.id, TEXT?.overflow ?? 'Overflow room'])
 }
 
 /* ------------------------------------------------- 1. detection at work */
@@ -77,39 +104,7 @@ const verse = (book, bookIndex, chapter, verseNo, text) => ({
   translation: 'KJV'
 })
 
-await store((seed) => {
-  const now = Date.now()
-  window.__STORE__.setState({
-    transcript: seed.lines,
-    detections: [
-      {
-        id: 'd1',
-        kind: 'paraphrase',
-        ref: 'Romans 8:28',
-        verses: [seed.rom828],
-        confidence: 84,
-        sourceText: 'And we know that God works all things together for the good of those who love him.',
-        at: now - 20_000,
-        starred: false,
-        read: false,
-        wentLive: false
-      },
-      {
-        id: 'd2',
-        kind: 'direct',
-        ref: 'Romans 1:1',
-        verses: [seed.rom11],
-        confidence: 100,
-        sourceText: 'Turn with me this morning to the letter to the Romans.',
-        at: now - 40_000,
-        starred: false,
-        read: true,
-        wentLive: true
-      }
-    ],
-    transcription: { state: 'listening', mode: 'local', elapsed: 2_612, level: 0.42 }
-  })
-}, {
+const seed = {
   lines: [
     { id: 't1', t: 1_284, text: 'Turn with me this morning to the letter to the Romans.', final: true },
     { id: 't2', t: 1_293, text: 'Paul is writing to a church he has never met.', final: true },
@@ -136,12 +131,65 @@ await store((seed) => {
     1,
     'Paul, a servant of Jesus Christ, called to be an apostle, separated unto the gospel of God,'
   )
-})
+}
+if (BIBLE !== 'KJV') {
+  await page.evaluate((id) => window.autosermon['bible:install'](id), BIBLE)
+  await page.evaluate((id) => window.autosermon['settings:patch']({ bible: { defaultTranslation: id } }), BIBLE)
+}
+if (TEXT) {
+  const read = async (said) => {
+    const [ref] = await page.evaluate((text) => window.autosermon['bible:parseRef'](text), said)
+    return (await page.evaluate(([id, at]) => window.autosermon['bible:verses'](id, at), [BIBLE, ref]))[0]
+  }
+  seed.rom828 = await read('Romans 8:28')
+  seed.rom11 = await read('Romans 1:1')
+  const said = [TEXT.lines[0], TEXT.lines[1], seed.rom828.text, TEXT.lines[2], TEXT.lines[3]]
+  seed.lines.forEach((line, n) => (line.text = said[n]))
+}
+await store((seed) => {
+  const now = Date.now()
+  window.__STORE__.setState({
+    transcript: seed.lines,
+    detections: [
+      {
+        id: 'd1',
+        kind: 'paraphrase',
+        ref: 'Romans 8:28',
+        verses: [seed.rom828],
+        confidence: 84,
+        sourceText: seed.lines[2].text,
+        at: now - 20_000,
+        starred: false,
+        read: false,
+        wentLive: false
+      },
+      {
+        id: 'd2',
+        kind: 'direct',
+        ref: 'Romans 1:1',
+        verses: [seed.rom11],
+        confidence: 100,
+        sourceText: seed.lines[0].text,
+        at: now - 40_000,
+        starred: false,
+        read: true,
+        wentLive: true
+      }
+    ],
+    transcription: { state: 'listening', mode: 'local', elapsed: 2_612, level: 0.42 }
+  })
+}, seed)
 /*
  * Through the action, not setState. And the screen is called 'verses': the
  * nav labels it "Bible", which is the name in every other part of the product.
  */
 await store(() => window.__STORE__.getState().setScreen('verses'))
+// A New Testament has no Genesis to open at.
+if (TEXT?.open) {
+  const box = page.getByLabel(TEXT.openIn).first()
+  await box.fill(TEXT.open)
+  await box.press('Enter')
+}
 // Let the KJV index toasts finish so they are not in the picture.
 await page.waitForTimeout(6_000)
 await shot('detection')
@@ -226,9 +274,9 @@ await shot('ai-providers', { x: 0, y: 0, width: 1600, height: 600 })
  * Livestream screen.
  */
 const CAMERAS = [
-  { id: 'pulpit', name: 'Pulpit', device: 'Pulpit camera', photo: 'mgPIJGLM0SU' },
-  { id: 'band', name: 'Band', device: 'Stage camera', photo: 'SqDy0ABGHvw' },
-  { id: 'room', name: 'Room', device: 'Wide camera', photo: 'AcknvJN-0d4' }
+  { id: 'pulpit', name: TEXT?.pulpit ?? 'Pulpit', device: 'Pulpit camera', photo: 'mgPIJGLM0SU', file: 'photo-1720960292979-e83a74dc4586' },
+  { id: 'band', name: TEXT?.band ?? 'Band', device: 'Stage camera', photo: 'SqDy0ABGHvw', file: 'photo-1750106383129-482bb3d5e1a1' },
+  { id: 'room', name: TEXT?.room ?? 'Room', device: 'Wide camera', photo: 'AcknvJN-0d4', file: 'photo-1551248703-d0d827b91d7c' }
 ]
 const MICROPHONES = ['Sound desk', 'Room microphone']
 const photoDir = resolve(ROOT, '.cache/site-shots')
@@ -237,7 +285,8 @@ const feeds = []
 for (const cam of CAMERAS) {
   const file = join(photoDir, `${cam.photo}.jpg`)
   if (!existsSync(file)) {
-    const res = await fetch(`https://unsplash.com/photos/${cam.photo}/download?force=true&w=1280`)
+    // The image itself: the photo's download page refuses GitHub's machines.
+    const res = await fetch(`https://images.unsplash.com/${cam.file}?w=1280&fm=jpg&q=85`)
     if (!res.ok) throw new Error(`photo ${cam.photo}: HTTP ${res.status}`)
     writeFileSync(file, Buffer.from(await res.arrayBuffer()))
   }
@@ -328,8 +377,8 @@ await call('settings:patch', {
 })
 
 const [romans] = await call('bible:parseRef', 'Romans 8:28')
-const verses = await call('bible:verses', 'KJV', romans)
-await call('program:show', { type: 'scripture', verses, ref: 'Romans 8:28', translation: 'KJV' })
+const verses = await call('bible:verses', BIBLE, romans)
+await call('program:show', { type: 'scripture', verses, ref: 'Romans 8:28', translation: BIBLE })
 const press = (command) => call('stream:command', command)
 await press({ kind: 'program', source: 'cam:pulpit' })
 await press({ kind: 'preview', source: 'cam:band' })

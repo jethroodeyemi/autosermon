@@ -3,6 +3,8 @@
  * layer, so the canvas re-renders as you type; Preview shows the layer on its
  * own so you can check it without hunting for it on the slide.
  */
+import { tr } from '@shared/i18n'
+import { shownName } from '@/lib/shownName'
 import React, { useLayoutEffect, useRef, useState } from 'react'
 import type { HtmlLayer, Layer } from '@shared/types'
 import { Badge, cx, Textarea } from '@/components/ui'
@@ -57,11 +59,11 @@ export const InspectorHtml: React.FC<InspectorHtmlProps> = ({
     return (
       <div className={s.emptyPanel}>
         <span className="mono" style={{ fontSize: 14 }}>
-          &lt;/&gt;
+          {'</>'}
         </span>
-        <span>No HTML layer selected</span>
+        <span>{tr('No HTML layer selected')}</span>
         <button type="button" className={s.textBtn} onClick={onAddHtml}>
-          Add HTML layer
+          {tr('Add HTML layer')}
         </button>
       </div>
     )
@@ -71,7 +73,7 @@ export const InspectorHtml: React.FC<InspectorHtmlProps> = ({
     <>
       <div className={s.rowBetween}>
         <span style={{ fontWeight: 600, fontSize: 13 }} className="truncate">
-          {layer.name}
+          {shownName(layer.name)}
         </span>
         <Badge mono>HTML</Badge>
       </div>
@@ -83,7 +85,7 @@ export const InspectorHtml: React.FC<InspectorHtmlProps> = ({
           aria-pressed={mode === 'preview'}
           onClick={() => setMode('preview')}
         >
-          Preview
+          {tr('Preview')}
         </button>
         <button
           type="button"
@@ -91,23 +93,23 @@ export const InspectorHtml: React.FC<InspectorHtmlProps> = ({
           aria-pressed={mode === 'source'}
           onClick={() => setMode('source')}
         >
-          Source
+          {tr('Source')}
         </button>
       </div>
 
       {mode === 'preview' ? (
         <div className={s.section}>
-          <div className={s.secLabel}>Preview</div>
+          <div className={s.secLabel}>{tr('Preview')}</div>
           <LayerPreview layer={layer} />
         </div>
       ) : (
         <>
           <div className={s.section} style={{ gap: 6 }}>
-            <div className={s.secLabel}>Source HTML</div>
+            <div className={s.secLabel}>{tr('Source HTML')}</div>
             <Textarea
               className={s.code}
               value={layer.html}
-              title="HTML source"
+              title={tr('HTML source')}
               onChange={(e) => onHtml(e.target.value)}
             />
           </div>
@@ -116,8 +118,8 @@ export const InspectorHtml: React.FC<InspectorHtmlProps> = ({
             <Textarea
               className={cx(s.code, s.codeShort)}
               value={layer.css}
-              placeholder="/* Optional CSS */"
-              title="Layer CSS"
+              placeholder={tr('/* Optional CSS */')}
+              title={tr('Layer CSS')}
               onChange={(e) => onCss(e.target.value)}
             />
           </div>
@@ -125,11 +127,11 @@ export const InspectorHtml: React.FC<InspectorHtmlProps> = ({
       )}
 
       <div className={s.actions}>
-        <button type="button" className={s.actionBtn} title={`Duplicate layer (${keyLabel('Mod+D')})`} onClick={onDuplicate}>
-          Duplicate
+        <button type="button" className={s.actionBtn} title={tr('Duplicate layer ({key})', { key: keyLabel('Mod+D') })} onClick={onDuplicate}>
+          {tr('Duplicate')}
         </button>
-        <button type="button" className={cx(s.actionBtn, s.actionDanger)} title="Delete layer (Del)" onClick={onDelete}>
-          Delete
+        <button type="button" className={cx(s.actionBtn, s.actionDanger)} title={tr('Delete layer (Del)')} onClick={onDelete}>
+          {tr('Delete')}
         </button>
       </div>
     </>

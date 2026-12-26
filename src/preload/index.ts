@@ -46,6 +46,8 @@ api.on = (handler: (event: MainEvent) => void): (() => void) => {
 
 if (process.contextIsolated) {
   contextBridge.exposeInMainWorld('autosermon', api as unknown as AutoSermonApi)
+  contextBridge.exposeInMainWorld('autosermonAppStore', process.mas === true)
+  contextBridge.exposeInMainWorld('autosermonLanguage', ipcRenderer.sendSync('i18n'))
 } else {
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   ;(globalThis as any).autosermon = api

@@ -16,6 +16,7 @@
  *
  * No Electron here, so the drawing can be tested on its own.
  */
+import { tr } from '../../../shared/i18n'
 import { execFile } from 'node:child_process'
 import { existsSync } from 'node:fs'
 import { copyFile, mkdir, mkdtemp, rm } from 'node:fs/promises'
@@ -179,7 +180,9 @@ export const renderWithPowerPointMac = async (
   } catch (err) {
     return {
       detail: `PowerPoint’s folder could not be used (${(err as Error).message})`,
-      fix: 'Allow AutoSermon in System Settings → Privacy & Security → App Management'
+      fix: tr(
+        'PowerPoint could not draw the slides. Allow AutoSermon in System Settings → Privacy & Security → App Management, then import it again.'
+      )
     }
   }
   try {
@@ -194,7 +197,13 @@ export const renderWithPowerPointMac = async (
       const denied = /-1743|not allowed|not authori[sz]ed/i.test(saved.error)
       return {
         detail: `PowerPoint could not save the slides (${saved.error})`,
-        ...(denied ? { fix: 'Allow AutoSermon to control Microsoft PowerPoint in System Settings → Privacy & Security → Automation' } : {})
+        ...(denied
+          ? {
+              fix: tr(
+                'PowerPoint could not draw the slides. Allow AutoSermon to control Microsoft PowerPoint in System Settings → Privacy & Security → Automation, then import it again.'
+              )
+            }
+          : {})
       }
     }
     const flags = readSlideFlags(saved.out)
