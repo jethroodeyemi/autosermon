@@ -69,6 +69,9 @@ jobs:
           else
             npx playwright test $SPECS --reporter=line
           fi
+      - name: Text that is in no translation
+        if: always()
+        run: cat "${TMPDIR:-/tmp}"/unmarked/*.txt | sort | uniq -c | sort -rn | awk '{print "UNMARKED " $0}' | head -6000
       - uses: actions/upload-artifact@v4
         if: failure()
         with:

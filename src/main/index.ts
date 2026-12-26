@@ -10,6 +10,7 @@
  */
 // First: everything below may say something as it loads.
 import { setAppLanguage, spokenNow } from './i18n'
+import './unmarked'
 import { tr } from '../shared/i18n'
 import { app, dialog, ipcMain, Menu } from 'electron'
 import { IPC_INVOKE, type ApiKey } from '../shared/ipc'

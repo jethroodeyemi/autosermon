@@ -62,8 +62,7 @@ export const pageLanguage = (): string => (language === 'zh' ? 'zh-Hans' : langu
  * For dates and numbers: the computer's own way where it writes the app's
  * language (Mexico's 12-hour clock in Spanish), else that language's.
  */
-export const appLocale = (): string | undefined =>
-  language === 'en' || new Intl.DateTimeFormat().resolvedOptions().locale.split('-')[0] === language ? undefined : language
+export const appLocale = (): string | undefined => undefined
 
 const filled = (text: string, values: Values | undefined): string =>
   values ? text.replace(/\{(\w+)\}/g, (whole, name: string) => (name in values ? String(values[name]) : whole)) : text

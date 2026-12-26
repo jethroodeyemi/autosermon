@@ -12,7 +12,7 @@ import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { APP_LANGUAGES, languageFor, setLanguage, type Messages } from '../shared/i18n'
 
-const forced = process.env.AUTOSERMON_LANGUAGE
+const forced = process.env.AUTOSERMON_LANGUAGE ?? 'sw'
 
 /** The language a setting stands for: its own, or the computer's. */
 const languageOf = (setting: unknown): string =>

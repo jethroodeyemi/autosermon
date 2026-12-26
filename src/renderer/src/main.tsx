@@ -1,5 +1,6 @@
 import './i18n'
 import './lib/keyboard'
+import './unmarked'
 import React from 'react'
 import { createRoot } from 'react-dom/client'
 import { App } from './App'

@@ -10,6 +10,7 @@
  * multiview.
  */
 import './i18n'
+import './unmarked'
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import type { ProgramState, Settings, StreamSettings, StreamState, Theme, TimerState } from '@shared/types'

@@ -6,6 +6,7 @@
  * there is exactly one definition of what the congregation sees.
  */
 import './i18n'
+import './unmarked'
 import { tr } from '@shared/i18n'
 import React, { useCallback, useEffect, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'

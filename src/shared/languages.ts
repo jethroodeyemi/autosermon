@@ -38,4 +38,4 @@ export const baseLanguage = (code: string | undefined): string => (code?.trim().
  * one is (setup keeps a choice, so a church set up in one language is not
  * moved to another by an operator who reads the app in it).
  */
-export const sermonLanguage = (settings: { transcription: { language: string } }): string => settings.transcription.language || appLanguage()
+export const sermonLanguage = (settings: { transcription: { language: string } }): string => settings.transcription.language || 'en'
